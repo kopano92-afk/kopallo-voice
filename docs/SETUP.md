@@ -1,0 +1,174 @@
+# Setting up Kopallo Voice
+
+Everything here is done by clicking in the AWS and Twilio consoles. Use one AWS region for all of it: **US East (N. Virginia) us-east-1**, picked in the top-right corner of the AWS console. The Claude model ID used here (`us.anthropic.claude-haiku-5-5`) is a US inference profile, so the Lambda must run in a US region.
+
+You need `kopallo-voice-lambda.zip`, the bundled Lambda. Either use a ready-built copy, or build it with Node.js 22 or later:
+
+```bash
+npm install
+npm run zip        # makes kopallo-voice-lambda.zip (needs the zip command)
+```
+
+On Windows without `zip`, run `npm run build`, open the `dist` folder, select the files inside it (not the folder), right-click and choose **Compress to ZIP file**. `index.mjs` must sit at the top of the zip.
+
+Keep a notes file open: you'll copy a few values (URLs, IDs) from one step into later ones. Never commit those values.
+
+---
+
+## Part 1: AWS
+
+### 1. DynamoDB table (call state)
+
+1. Open **DynamoDB** → **Tables** → **Create table**.
+2. **Table name**: `kopallo-voice`. **Partition key**: `pk`, type **String**. No sort key.
+3. Leave **Default settings** (on-demand capacity). Click **Create table**.
+4. When it shows **Active**, open the table → **Additional settings** tab → **Time to Live (TTL)** → **Turn on**. **TTL attribute name**: `expiresAt`. Click **Turn on TTL**.
+
+### 2. Lambda function
+
+1. Open **Lambda** → **Functions** → **Create function** → **Author from scratch**.
+2. **Function name**: `kopallo-voice`. **Runtime**: **Node.js 22.x**. **Architecture**: **arm64**.
+3. Under **Change default execution role**, leave **Create a new role with basic Lambda permissions**. Click **Create function**.
+4. **Code** tab → **Upload from** → **.zip file** → choose `kopallo-voice-lambda.zip` → **Save**.
+5. **Code** tab → scroll to **Runtime settings** → **Edit** → **Handler**: `index.handler` → **Save**.
+6. **Configuration** tab → **General configuration** → **Edit**: **Memory** `1024` MB, **Timeout** `2` min `0` sec → **Save**.
+
+### 3. Function URL (Twilio's webhooks)
+
+1. **Configuration** → **Function URL** → **Create function URL**.
+2. **Auth type**: **NONE** (Twilio can't sign AWS requests; the code checks Twilio's own signature on every request instead).
+3. Leave **Configure cross-origin resource sharing (CORS)** unticked. The code sends its own CORS headers for your website only.
+4. **Save**. Copy the **Function URL** into your notes without the trailing `/`. This is `PUBLIC_BASE_URL`.
+
+### 4. API Gateway WebSocket (the live call)
+
+1. Open **API Gateway** → **Create API** → **WebSocket API** → **Build**.
+2. **API name**: `kopallo-voice-ws`. **Route selection expression**: `request.body.action`. Click **Next**.
+3. **Add routes**: click **Add $connect route**, **Add $disconnect route** and **Add $default route**. Click **Next**.
+4. For each of the three routes, **Integration type** **Lambda**, function `kopallo-voice`. Click **Next**.
+5. **Stage name**: `prod`. Click **Next** → **Create and deploy**.
+6. Open **Stages** → **prod**. Copy the **WebSocket URL** (starts with `wss://`, ends with `/prod`). This is `WS_URL`.
+7. On the API's main page, note the **API ID** (about 10 letters and numbers). You need it in step 5.
+
+### 5. Permissions for the Lambda
+
+1. Lambda → `kopallo-voice` → **Configuration** → **Permissions** → click the **Role name** (opens IAM).
+2. **Add permissions** → **Create inline policy** → **JSON** tab. Paste this, replacing `ACCOUNT_ID` (your 12-digit account number, top-right menu) and `API_ID`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Claude",
+      "Effect": "Allow",
+      "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+      "Resource": [
+        "arn:aws:bedrock:us-east-1:ACCOUNT_ID:inference-profile/us.anthropic.claude-haiku-5-5",
+        "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-5-5*"
+      ]
+    },
+    {
+      "Sid": "CallState",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"],
+      "Resource": "arn:aws:dynamodb:us-east-1:ACCOUNT_ID:table/kopallo-voice"
+    },
+    {
+      "Sid": "TalkToCalls",
+      "Effect": "Allow",
+      "Action": "execute-api:ManageConnections",
+      "Resource": "arn:aws:execute-api:us-east-1:ACCOUNT_ID:API_ID/prod/POST/@connections/*"
+    },
+    {
+      "Sid": "PhotoJobs",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "arn:aws:lambda:us-east-1:ACCOUNT_ID:function:kopallo-voice"
+    }
+  ]
+}
+```
+
+3. **Next** → **Policy name**: `kopallo-voice-access` → **Create policy**.
+
+### 6. Claude on Bedrock
+
+Your Kopallo app already calls Claude on Bedrock, so this account probably has model access. To check: **Amazon Bedrock** → **Model catalog** → **Claude Haiku 5.5**. If it asks for use-case details or to accept terms, that form is yours to fill in.
+
+If the first call fails with an access error about the AWS Marketplace, Bedrock needs a one-time subscription to the model: open the model in the catalog and try it once in the **Playground**, which starts it.
+
+---
+
+## Part 2: Twilio
+
+ConversationRelay doesn't work on trial accounts, so these steps come after you've upgraded the account and accepted Twilio's Predictive and Generative AI/ML Features Addendum, which the Console asks for before ConversationRelay can be used. Both are your decisions.
+
+### 7. Secrets and settings on the Lambda
+
+Lambda → `kopallo-voice` → **Configuration** → **Environment variables** → **Edit** → add each:
+
+| Key | Value |
+|---|---|
+| `TWILIO_ACCOUNT_SID` | Account SID (Twilio Console home, starts `AC`) |
+| `TWILIO_AUTH_TOKEN` | Auth Token (Console home, click **Show**) |
+| `PUBLIC_BASE_URL` | Function URL from step 3, no trailing `/` |
+| `WS_URL` | WebSocket URL from step 4 |
+| `TABLE_NAME` | `kopallo-voice` |
+| `CALLER_HASH_SECRET` | 40 or more random characters (a password manager's generator works) |
+
+Optional ones, with their defaults, are in `.env.example`. **Save**.
+
+### 8. Phone number
+
+1. Twilio Console → **Phone Numbers** → **Manage** → **Buy a number**. Country **United States**, tick **Voice**, **SMS** and **MMS**. Buying costs money each month, so it's your call when.
+2. **Phone Numbers** → **Manage** → **Active numbers** → your number.
+3. **Voice Configuration** → **A call comes in**: **Webhook**, URL `PUBLIC_BASE_URL/voice`, **HTTP POST**.
+4. **Messaging Configuration** → **A message comes in**: **Webhook**, URL `PUBLIC_BASE_URL/sms`, **HTTP POST**.
+5. **Save configuration**.
+
+Call the number. You should hear "Hi, I'm Kopallo, your maths homework buddy...". If not, see **Troubleshooting**.
+
+### 9. Browser calling (the Call Kopallo button)
+
+Optional, but it lets judges and learners outside the US call free from a browser and send photos.
+
+1. **Voice** → **TwiML Apps** → **Create new TwiML App**. **Friendly name**: `Kopallo web`. **Voice Request URL**: `PUBLIC_BASE_URL/voice`, **HTTP POST**. **Save**, then copy its SID (starts `AP`).
+2. **Account** menu → **API keys & tokens** → **Create API key**. **Friendly name**: `kopallo-voice`, **Key type**: **Standard**. Copy the **SID** (starts `SK`) and **Secret** now: the secret is shown once.
+3. Add to the Lambda's environment variables:
+
+| Key | Value |
+|---|---|
+| `TWILIO_API_KEY_SID` | the `SK…` SID |
+| `TWILIO_API_KEY_SECRET` | the secret |
+| `TWIML_APP_SID` | the `AP…` SID |
+| `TOKEN_ACCESS_CODE` | a code you give judges and testers |
+| `ALLOWED_ORIGIN` | your Kopallo site, e.g. `https://main.xxxxx.amplifyapp.com` (no trailing `/`) |
+
+4. On the website: copy `web/KopalloCallButton.tsx` into the main Kopallo repo (for example `src/components/KopalloCallButton.tsx`), add `@twilio/voice-sdk` to its dependencies, put `<KopalloCallButton />` on the page you choose, and in **Amplify** → your app → **Hosting** → **Environment variables** set `NEXT_PUBLIC_KOPALLO_VOICE_TOKEN_URL` to `PUBLIC_BASE_URL/token`. Redeploy.
+
+---
+
+## Troubleshooting
+
+Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. Each line is JSON with an `event` name.
+
+| You see | Likely cause |
+|---|---|
+| Call says "an application error has occurred" | `/voice` returned 403: wrong `TWILIO_AUTH_TOKEN`, or the webhook URL in Twilio differs from `PUBLIC_BASE_URL/voice` (check for a trailing `/`). |
+| `ws_refused` with `bad_signature`, Twilio error 64102 | `WS_URL` differs from the URL in the TwiML, or has a trailing `/`. |
+| Greeting plays, then silence | Look for `turn_model_error`: Bedrock access, the IAM policy, or the region. |
+| `unhandled_error` with `Missing required environment variable` | Add that variable in step 7. |
+| Photos are ignored | The texting phone isn't US or Canadian, or `MAX_PHOTOS_PER_CALL` was reached. |
+| Tool errors mentioning `eager_input_streaming` | Set `EAGER_TOOL_STREAMING` to `false`. |
+
+## Adding the physics checker
+
+`src/shared/verify/` holds the maths checker only. To check physics working too, copy `src/lib/verify/check.ts` and `physics.ts` from the main Kopallo repo into `src/shared/verify/`, and in `src/tutor/prompt.ts` change `runCheck` to call `checkWorking` from `check.ts` instead of `checkSteps`.
+
+## What it costs (rough)
+
+- Twilio: ConversationRelay plus voice minutes, about R1.50 per call minute; a US number about R21 a month.
+- AWS: Lambda, API Gateway and DynamoDB are cents for a hackathon's worth of calls; Claude Haiku 5.5 is a fraction of a cent per reply.
+
+Set a billing alarm in both consoles before sharing the number.

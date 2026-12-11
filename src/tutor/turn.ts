@@ -1,0 +1,300 @@
+import type {
+  ContentBlockParam,
+  Message,
+  MessageCreateParamsNonStreaming,
+  MessageParam,
+  ToolResultBlockParam,
+} from "@anthropic-ai/sdk/resources/messages";
+import type { CallState, CallStore } from "../store/types";
+import { HistoryTooLargeError } from "../store/dynamo";
+import { endSession, textToken } from "../twilio/messages";
+import { CHECK_TOOL_NAME, SYSTEM_PROMPT, checkTool, readToolLines, runCheck } from "./prompt";
+import { SpeechChunker } from "./speech";
+
+/**
+ * Streams one Claude reply. `onText` gets each piece of visible text as it
+ * arrives; aborting `signal` stops the request (the promise then rejects).
+ */
+export type StreamFn = (
+  params: MessageCreateParamsNonStreaming,
+  onText: (delta: string) => void,
+  signal: AbortSignal,
+) => Promise<Message>;
+
+export interface TurnSettings {
+  model: string;
+  effort: "low" | "medium" | "high";
+  thinking: "adaptive" | "disabled";
+  eagerToolStreaming: boolean;
+  maxCallSeconds: number;
+}
+
+export interface TurnDeps {
+  store: CallStore;
+  /** Sends one WebSocket frame; resolves false when the call has gone. */
+  send(connectionId: string, data: string): Promise<boolean>;
+  stream: StreamFn;
+  settings: TurnSettings;
+  now(): number;
+  sleep(ms: number): Promise<void>;
+  /** Logs ids and outcomes only, never what anyone said. */
+  log(event: string, detail?: Record<string, unknown>): void;
+}
+
+export type TurnOutcome = "answered" | "superseded" | "gone" | "busy" | "empty" | "refused" | "error" | "ended";
+
+export const MAX_TOOL_ROUNDS = 4;
+export const MAX_TOKENS = 2048;
+const MAX_USER_TEXT = 8000;
+const MAX_CARRY_QUOTE = 1500;
+const BUSY_WAIT_MS = 100;
+const BUSY_WAIT_LIMIT_MS = 8000;
+const WATCH_MS = 400;
+
+export const FALLBACK_REFUSAL = "Sorry, I can't help with that one. Let's get back to your maths.";
+export const FALLBACK_ERROR = "Sorry, I lost my train of thought there. Could you say that again?";
+
+/** Reasons sent in the end message; the Connect action says goodbye for each. */
+export const END_TIME_LIMIT = "time-limit";
+export const END_HISTORY_FULL = "history-full";
+
+function quote(text: string): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  return t.length > MAX_CARRY_QUOTE ? `${t.slice(0, MAX_CARRY_QUOTE)}...` : t;
+}
+
+/** Everything the next reply has to answer, as one user message. */
+export function buildUserText(state: Pick<CallState, "carry" | "heardNote" | "pending">): string {
+  const parts: string[] = [];
+  if (state.carry) parts.push(state.carry);
+  if (state.heardNote) {
+    parts.push(
+      `(Kopallo note, not said by the learner: the learner started speaking while you were talking, so they only heard this much of your last reply: "${quote(state.heardNote)}")`,
+    );
+  }
+  for (const p of state.pending) if (p.trim()) parts.push(p.trim());
+  return parts.join("\n").slice(0, MAX_USER_TEXT);
+}
+
+export function buildParams(
+  settings: TurnSettings,
+  messages: MessageParam[],
+  allowTools: boolean,
+): MessageCreateParamsNonStreaming {
+  // The cache breakpoint goes on a copy of the newest message only, so the
+  // stored history never changes and stays valid for preserved thinking.
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== "user") throw new Error("The newest message must be the user's");
+  const lastContent: ContentBlockParam[] =
+    typeof last.content === "string" ? [{ type: "text", text: last.content }] : [...last.content];
+  const tail = lastContent[lastContent.length - 1];
+  if (tail && (tail.type === "text" || tail.type === "tool_result")) {
+    lastContent[lastContent.length - 1] = { ...tail, cache_control: { type: "ephemeral" } };
+  }
+  return {
+    model: settings.model,
+    max_tokens: MAX_TOKENS,
+    system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
+    tools: [checkTool(settings.eagerToolStreaming)],
+    tool_choice: allowTools ? { type: "auto" } : { type: "none" },
+    thinking: settings.thinking === "disabled" ? { type: "disabled" } : { type: "adaptive" },
+    output_config: { effort: settings.effort },
+    messages: [...messages.slice(0, -1), { role: "user", content: lastContent }],
+  };
+}
+
+function toolResults(message: Message): ToolResultBlockParam[] {
+  const out: ToolResultBlockParam[] = [];
+  for (const block of message.content) {
+    if (block.type !== "tool_use") continue;
+    if (block.name !== CHECK_TOOL_NAME) {
+      out.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: `Unknown tool ${block.name}.` });
+      continue;
+    }
+    const lines = readToolLines(block.input);
+    out.push(
+      lines
+        ? { type: "tool_result", tool_use_id: block.id, content: runCheck(lines) }
+        : {
+            type: "tool_result",
+            tool_use_id: block.id,
+            is_error: true,
+            content: 'INVALID_INPUT: give "lines" as 1 to 40 non-empty strings of at most 200 characters each.',
+          },
+    );
+  }
+  return out;
+}
+
+/**
+ * Runs one tutor turn: takes the call's lock if this turn is still the one
+ * that should answer, streams Claude's reply to the caller phrase by phrase,
+ * runs the maths checker when Claude asks, and saves the conversation.
+ *
+ * A newer prompt or an interruption makes another turn the active one. This
+ * turn then stops speaking at once, keeps the stored history unchanged (it is
+ * append-only) and leaves a note so the next turn knows what was cut off.
+ */
+export async function runTurn(deps: TurnDeps, connectionId: string, turnId: string): Promise<TurnOutcome> {
+  const { store, settings } = deps;
+
+  let state: CallState;
+  const waitStart = deps.now();
+  for (;;) {
+    const r = await store.acquire(connectionId, turnId, deps.now());
+    if (r.status === "acquired") {
+      state = r.state;
+      break;
+    }
+    if (r.status !== "busy") return r.status;
+    if (deps.now() - waitStart > BUSY_WAIT_LIMIT_MS) {
+      deps.log("turn_busy_timeout", { connectionId });
+      return "busy";
+    }
+    await deps.sleep(BUSY_WAIT_MS);
+  }
+
+  const userText = buildUserText(state);
+  if (!userText) {
+    await store.release(connectionId, turnId, {});
+    return "empty";
+  }
+
+  if (deps.now() - state.startedAt > settings.maxCallSeconds * 1000) {
+    await deps.send(connectionId, endSession(END_TIME_LIMIT));
+    await store.release(connectionId, turnId, {});
+    deps.log("call_time_limit", { connectionId });
+    return "ended";
+  }
+
+  const messages: MessageParam[] = [...state.history, { role: "user", content: [{ type: "text", text: userText }] }];
+  const controller = new AbortController();
+  const chunker = new SpeechChunker();
+  let superseded = false;
+  let gone = false;
+  let spoken = "";
+  let chain: Promise<void> = Promise.resolve();
+
+  const stop = (why: "superseded" | "gone") => {
+    if (why === "superseded") superseded = true;
+    else gone = true;
+    controller.abort();
+  };
+
+  // Every phrase checks, just before it goes out, that no newer turn exists.
+  const speak = (phrase: string, last: boolean) => {
+    chain = chain.then(async () => {
+      if (superseded || gone) return;
+      if (!(await store.isActive(connectionId, turnId))) return stop("superseded");
+      if (!(await deps.send(connectionId, textToken(phrase, last)))) return stop("gone");
+      spoken += phrase;
+    });
+  };
+
+  // While Claude is thinking or the checker runs nothing is sent, so a
+  // watcher notices a newer turn and stops this one promptly.
+  let watching = false;
+  const watcher = setInterval(() => {
+    if (watching || superseded || gone) return;
+    watching = true;
+    store
+      .isActive(connectionId, turnId)
+      .then((active) => {
+        if (!active && !superseded && !gone) stop("superseded");
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        watching = false;
+      });
+  }, WATCH_MS);
+
+  let outcome: "answered" | "refused" | "error" = "answered";
+  try {
+    for (let round = 0; ; round++) {
+      const params = buildParams(settings, messages, round < MAX_TOOL_ROUNDS);
+      const message = await deps.stream(
+        params,
+        (delta) => {
+          for (const phrase of chunker.push(delta)) speak(phrase, false);
+        },
+        controller.signal,
+      );
+
+      if (message.stop_reason === "refusal") {
+        outcome = "refused";
+        break;
+      }
+      const hasToolUse = message.content.some((b) => b.type === "tool_use");
+      if (message.stop_reason === "max_tokens" && hasToolUse) {
+        // A cut-off tool call can't be run or stored.
+        outcome = "error";
+        deps.log("turn_tool_input_cut_off", { connectionId });
+        break;
+      }
+      messages.push({ role: "assistant", content: message.content });
+      if (message.stop_reason === "tool_use" && hasToolUse) {
+        messages.push({ role: "user", content: toolResults(message) });
+        continue;
+      }
+      break;
+    }
+  } catch (err) {
+    if (!superseded && !gone) {
+      outcome = "error";
+      deps.log("turn_model_error", { connectionId, error: err instanceof Error ? err.name : "unknown" });
+    }
+  } finally {
+    clearInterval(watcher);
+  }
+
+  if (!superseded && !gone) {
+    if (outcome === "answered") {
+      speak(chunker.flush() ?? "", true);
+    } else {
+      chunker.flush();
+      speak(outcome === "refused" ? FALLBACK_REFUSAL : FALLBACK_ERROR, true);
+    }
+  }
+  await chain;
+
+  if (gone) {
+    deps.log("turn_call_gone", { connectionId });
+    return "gone";
+  }
+
+  if (superseded) {
+    const said = spoken.trim()
+      ? `You had started answering and had said: "${quote(spoken)}".`
+      : "You had not said anything yet.";
+    await store.release(connectionId, turnId, {
+      carry: `(Kopallo note, not said by the learner: before your last reply finished, the learner said more. Your reply was to this:\n${quote(userText)}\n${said} Answer what comes next, using the earlier words only if they still matter.)`,
+    });
+    return "superseded";
+  }
+
+  if (outcome === "refused") {
+    await store.release(connectionId, turnId, {
+      carry: `(Kopallo note, not said by the learner: you could not answer their last message, and they heard: "${FALLBACK_REFUSAL}")`,
+    });
+    deps.log("turn_refused", { connectionId });
+    return "refused";
+  }
+
+  if (outcome === "error") {
+    await store.release(connectionId, turnId, {
+      carry: `(Kopallo note, not said by the learner: something went wrong answering this, and you asked them to say it again:\n${quote(userText)})`,
+    });
+    return "error";
+  }
+
+  try {
+    await store.release(connectionId, turnId, { history: messages });
+  } catch (err) {
+    if (!(err instanceof HistoryTooLargeError)) throw err;
+    deps.log("call_history_full", { connectionId });
+    await store.release(connectionId, turnId, {});
+    await deps.send(connectionId, endSession(END_HISTORY_FULL));
+    return "ended";
+  }
+  return "answered";
+}

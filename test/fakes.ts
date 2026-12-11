@@ -1,0 +1,124 @@
+import type { Message, MessageCreateParamsNonStreaming } from "@anthropic-ai/sdk/resources/messages";
+import type { Config } from "../src/config";
+import type { AppContext, Job } from "../src/context";
+import type { StreamFn, TurnDeps } from "../src/tutor/turn";
+import type { PhotoReading } from "../src/tutor/vision";
+import { MemoryStore } from "./memoryStore";
+
+export const ACCOUNT_SID = "AC" + "0123456789abcdef".repeat(2);
+export const AUTH_TOKEN = "test-auth-token-0123456789";
+
+export function testConfig(over: Partial<Config> = {}): Config {
+  return {
+    twilioAccountSid: ACCOUNT_SID,
+    twilioAuthToken: AUTH_TOKEN,
+    publicBaseUrl: "https://abc123.lambda-url.us-east-1.on.aws",
+    wsUrl: "wss://ws123.execute-api.us-east-1.amazonaws.com/prod",
+    table: "kopallo-voice",
+    callerHashSecret: "x".repeat(40),
+    model: "us.anthropic.claude-haiku-5-5",
+    effort: "low",
+    thinking: "adaptive",
+    eagerToolStreaming: true,
+    language: "en-US",
+    ttsProvider: null,
+    voice: null,
+    transcriptionProvider: null,
+    speechModel: null,
+    maxCallSeconds: 900,
+    maxCallsPerCallerPerDay: 10,
+    maxWebCallsPerDay: 50,
+    maxPhotosPerCall: 2,
+    twilioApiKeySid: null,
+    twilioApiKeySecret: null,
+    twimlAppSid: null,
+    tokenAccessCode: null,
+    allowedOrigin: null,
+    functionName: "kopallo-voice",
+    ...over,
+  };
+}
+
+/** One scripted Claude reply: text pieces to stream, then the final message. */
+export interface Scripted {
+  deltas: string[];
+  message: Partial<Message> & Pick<Message, "content" | "stop_reason">;
+  /** Runs after the first delta, e.g. to simulate the caller cutting in. */
+  afterFirstDelta?: () => Promise<void> | void;
+}
+
+export function scriptedStream(replies: Scripted[], calls: MessageCreateParamsNonStreaming[] = []): StreamFn {
+  let i = 0;
+  return async (params, onText, signal) => {
+    calls.push(structuredClone(params));
+    const r = replies[i++];
+    if (!r) throw new Error("No more scripted replies");
+    for (let d = 0; d < r.deltas.length; d++) {
+      if (signal.aborted) throw Object.assign(new Error("aborted"), { name: "APIUserAbortError" });
+      onText(r.deltas[d]);
+      if (d === 0 && r.afterFirstDelta) await r.afterFirstDelta();
+      await new Promise((res) => setTimeout(res, 5));
+    }
+    if (signal.aborted) throw Object.assign(new Error("aborted"), { name: "APIUserAbortError" });
+    return {
+      id: "msg_test",
+      type: "message",
+      role: "assistant",
+      model: params.model,
+      stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+      ...r.message,
+    } as Message;
+  };
+}
+
+export function makeContext(opts: { cfg?: Config; stream?: StreamFn; reading?: PhotoReading | Error } = {}) {
+  const cfg = opts.cfg ?? testConfig();
+  const store = new MemoryStore();
+  const sent: { connectionId: string; data: string }[] = [];
+  const jobs: Job[] = [];
+  const logs: { event: string; detail?: Record<string, unknown> }[] = [];
+  let ids = 0;
+  const turn: TurnDeps = {
+    store,
+    send: async (connectionId, data) => {
+      if (!store.calls.has(connectionId)) return false;
+      sent.push({ connectionId, data });
+      return true;
+    },
+    stream: opts.stream ?? scriptedStream([]),
+    settings: {
+      model: cfg.model,
+      effort: cfg.effort,
+      thinking: cfg.thinking,
+      eagerToolStreaming: cfg.eagerToolStreaming,
+      maxCallSeconds: cfg.maxCallSeconds,
+    },
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    log: (event, detail) => logs.push({ event, detail }),
+  };
+  const ctx: AppContext = {
+    cfg,
+    store,
+    turn,
+    startJob: async (job) => {
+      jobs.push(job);
+    },
+    readTwilioPhoto: async () => {
+      if (opts.reading instanceof Error) throw opts.reading;
+      return opts.reading ?? { readable: false, lines: [] };
+    },
+    readImage: async () => {
+      if (opts.reading instanceof Error) throw opts.reading;
+      return opts.reading ?? { readable: false, lines: [] };
+    },
+    newId: () => `id-${++ids}`,
+  };
+  return { ctx, store, sent, jobs, logs };
+}
+
+/** The text frames sent to the caller, parsed. */
+export function spoken(sent: { data: string }[]) {
+  return sent.map((s) => JSON.parse(s.data) as { type: string; token?: string; last?: boolean; handoffData?: string });
+}
