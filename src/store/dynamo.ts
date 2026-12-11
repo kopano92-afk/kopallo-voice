@@ -2,7 +2,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { MessageParam } from "@anthropic-ai/sdk/resources/messages";
-import { LOCK_STALE_MS, type AcquireResult, type CallState, type CallStore } from "./types";
+import { LOCK_STALE_MS, type AcquireResult, type CallSetup, type CallState, type CallStore, type RecordData } from "./types";
 
 /**
  * One DynamoDB table, partition key "pk" (String), TTL attribute "expiresAt".
@@ -70,16 +70,38 @@ export class DynamoCallStore implements CallStore {
     );
   }
 
-  async setupCall(connectionId: string, callSid: string, callerKey: string, firstNote: string): Promise<void> {
+  async setupCall(connectionId: string, setup: CallSetup): Promise<void> {
     await this.db.send(
       new UpdateCommand({
         TableName: this.table,
         Key: this.callKey(connectionId),
-        UpdateExpression: "SET callSid = :c, callerKey = :k, carry = :n",
+        UpdateExpression: "SET callSid = :c, callerKey = :k, carry = :n, line = :l, learnerSealed = :s",
         ConditionExpression: "attribute_exists(pk)",
-        ExpressionAttributeValues: { ":c": callSid, ":k": callerKey, ":n": firstNote.slice(0, 4000) },
+        ExpressionAttributeValues: {
+          ":c": setup.callSid,
+          ":k": setup.callerKey,
+          ":n": setup.firstNote.slice(0, 4000),
+          ":l": setup.line ?? "",
+          ":s": setup.learnerSealed ?? "",
+        },
       }),
     );
+  }
+
+  async setRecap(connectionId: string, recap: string): Promise<void> {
+    try {
+      await this.db.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: this.callKey(connectionId),
+          UpdateExpression: "SET recap = :r",
+          ConditionExpression: "attribute_exists(pk)",
+          ExpressionAttributeValues: { ":r": recap.slice(0, 1000) },
+        }),
+      );
+    } catch (err) {
+      if (!isConditionFailure(err)) throw err;
+    }
   }
 
   async getCall(connectionId: string): Promise<CallState | null> {
@@ -250,6 +272,36 @@ export class DynamoCallStore implements CallStore {
       throw err;
     }
   }
+
+  async putRecord(key: string, data: RecordData, expiresAt: number): Promise<void> {
+    await this.db.send(new PutCommand({ TableName: this.table, Item: { pk: `rec#${key}`, data, expiresAt } }));
+  }
+
+  async getRecord(key: string, nowSeconds: number): Promise<RecordData | null> {
+    const out = await this.db.send(new GetCommand({ TableName: this.table, Key: { pk: `rec#${key}` }, ConsistentRead: true }));
+    return liveRecord(out.Item, nowSeconds);
+  }
+
+  async takeRecord(key: string, nowSeconds: number): Promise<RecordData | null> {
+    const out = await this.db.send(
+      new DeleteCommand({ TableName: this.table, Key: { pk: `rec#${key}` }, ReturnValues: "ALL_OLD" }),
+    );
+    return liveRecord(out.Attributes, nowSeconds);
+  }
+
+  async deleteRecord(key: string): Promise<void> {
+    await this.db.send(new DeleteCommand({ TableName: this.table, Key: { pk: `rec#${key}` } }));
+  }
+}
+
+/** DynamoDB's TTL deletes late, so an expired record is treated as gone. */
+function liveRecord(item: Record<string, unknown> | undefined, nowSeconds: number): RecordData | null {
+  if (!item || typeof item.expiresAt !== "number" || item.expiresAt <= nowSeconds) return null;
+  return item.data && typeof item.data === "object" ? (item.data as RecordData) : null;
+}
+
+function nonEmpty(v: unknown): string | null {
+  return typeof v === "string" && v ? v : null;
 }
 
 function toState(connectionId: string, item: Record<string, unknown>): CallState {
@@ -262,5 +314,8 @@ function toState(connectionId: string, item: Record<string, unknown>): CallState
     carry: typeof item.carry === "string" ? item.carry : "",
     heardNote: typeof item.heardNote === "string" ? item.heardNote : "",
     pending: Array.isArray(item.pending) ? item.pending.filter((p): p is string => typeof p === "string") : [],
+    line: nonEmpty(item.line),
+    learnerSealed: nonEmpty(item.learnerSealed),
+    recap: nonEmpty(item.recap),
   };
 }

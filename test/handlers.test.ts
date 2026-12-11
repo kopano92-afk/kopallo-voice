@@ -83,8 +83,8 @@ describe("two numbers on one Lambda", () => {
       } as any);
     await setup("c1", ZA, "CA1");
     await setup("c2", US, "CA2");
-    expect((await t.store.getCall("c1"))!.carry).toBe(photoNoteFor("none"));
-    expect((await t.store.getCall("c2"))!.carry).toBe(photoNoteFor("text"));
+    expect((await t.store.getCall("c1"))!.carry.startsWith(photoNoteFor("none"))).toBe(true);
+    expect((await t.store.getCall("c2"))!.carry.startsWith(photoNoteFor("text"))).toBe(true);
   });
 
   it("offers no photo route when photos are turned off", async () => {

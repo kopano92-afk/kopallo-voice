@@ -159,6 +159,108 @@ Optional, but it lets judges and learners outside the US call free from a browse
 
 4. On the website: copy `web/KopalloCallButton.tsx` into the main Kopallo repo (for example `src/components/KopalloCallButton.tsx`), add `@twilio/voice-sdk` to its dependencies, put `<KopalloCallButton />` on the page you choose, and in **Amplify** → your app → **Hosting** → **Environment variables** set `NEXT_PUBLIC_KOPALLO_VOICE_TOKEN_URL` to `PUBLIC_BASE_URL/token`. Redeploy.
 
+### 10. Callbacks, booking by text, memory and recap texts (optional)
+
+These four features are off until you set them up. Each step that spends money or sends anything is yours to switch on.
+
+- **Missed-call callback**: a learner rings the South African number, Kopallo refuses the call (so it costs them no airtime) and rings them back 5 minutes later.
+- **Booked callback**: on any call the learner can say "call me back tomorrow at 4", and Kopallo rings them then. Between 07:00 and 20:00 their time, up to 14 days ahead.
+- **Booking by text**: a learner texts the US number "call me in 10 minutes" or "call me tomorrow at 4pm"; Kopallo texts back to confirm and rings them then. Texting "cancel my call" cancels it.
+- **Memory**: with the learner's yes, Kopallo keeps up to 3 short maths notes for 30 days and starts their next call with a warm-up on one. "Forget me" deletes them at once.
+- **Recap text**: with the learner's yes, Kopallo texts the mistake to watch and one practice question when the call ends.
+
+Memory needs only `MEMORY_DAYS` (step 10e). Callbacks need steps 10a to 10e.
+
+#### 10a. A role that lets the scheduler start Kopallo
+
+1. Lambda → `kopallo-voice` → **Function overview** → copy the **Function ARN** (starts `arn:aws:lambda:`).
+2. **IAM** → **Roles** → **Create role** → **Custom trust policy**. Paste, replacing `ACCOUNT_ID`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": { "Service": "scheduler.amazonaws.com" },
+      "Action": "sts:AssumeRole",
+      "Condition": { "StringEquals": { "aws:SourceAccount": "ACCOUNT_ID" } }
+    }
+  ]
+}
+```
+
+3. **Next** → **Next** (no permissions yet) → **Role name**: `kopallo-scheduler` → **Create role**.
+4. Open `kopallo-scheduler` → **Add permissions** → **Create inline policy** → **JSON**. Paste, replacing `ACCOUNT_ID`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "arn:aws:lambda:us-east-1:ACCOUNT_ID:function:kopallo-voice"
+    }
+  ]
+}
+```
+
+5. **Next** → **Policy name**: `start-kopallo-voice` → **Create policy**. Copy the role's **ARN** from its summary.
+
+#### 10b. Let Kopallo book and cancel schedules
+
+1. Lambda → **Configuration** → **Permissions** → **Role name** → open `kopallo-voice-access` → **Edit** → **JSON**.
+2. Add these two statements inside `"Statement": [ ... ]`, after the `PhotoJobs` one (put a comma after its closing `}`), replacing `ACCOUNT_ID`:
+
+```json
+    {
+      "Sid": "Callbacks",
+      "Effect": "Allow",
+      "Action": ["scheduler:CreateSchedule", "scheduler:DeleteSchedule"],
+      "Resource": "arn:aws:scheduler:us-east-1:ACCOUNT_ID:schedule/default/kopallo-cb-*"
+    },
+    {
+      "Sid": "HandRoleToScheduler",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/kopallo-scheduler",
+      "Condition": { "StringEquals": { "iam:PassedToService": "scheduler.amazonaws.com" } }
+    }
+```
+
+3. **Next** → **Save changes**.
+
+#### 10c. Only ring and text the US and South Africa
+
+This stops anyone using Kopallo to ring expensive numbers abroad. The code already refuses South African landlines, premium numbers and the Caribbean +1 islands; this is a second lock.
+
+1. Twilio Console → **Voice** → **Settings** → **Geo permissions**: tick only **South Africa** and **United States & Canada**. **Save**.
+2. **Messaging** → **Settings** → **Geo permissions**: the same two. **Save**.
+
+#### 10d. Texts to US phones need registration
+
+US carriers block texts from an unregistered US number to US phones. To send the booking replies and recaps to US phones, register the US number for A2P 10DLC (Twilio Console → **Messaging** → **Regulatory compliance**; the Sole Proprietor option fits one person) or use a verified toll-free number. Both cost money and take days to approve, so they're your call. Without it, a learner who texts "call me in 10 minutes" still gets the call; only the text reply and recap texts to US phones don't arrive. Texts to South African phones don't need it.
+
+#### 10e. Settings on the Lambda
+
+Lambda → **Configuration** → **Environment variables** → **Edit** → add:
+
+| Key | Value |
+|---|---|
+| `CALLBACK_LINES` | Both numbers, e.g. `+15551234567,+27101234567` |
+| `MISSED_CALL_LINES` | The South African number only |
+| `SCHEDULER_ROLE_ARN` | The `kopallo-scheduler` role ARN from 10a |
+| `CALLBACK_TARGET_ARN` | The Function ARN from 10a |
+| `MEMORY_DAYS` | `30` (or `0` to turn memory off) |
+| `RECAP_FROM` | The US number (leave unset to turn recap texts off) |
+
+The other callback settings, with their defaults, are in `.env.example`.
+
+**Save**. Then make sure the US number's **A message comes in** points at `PUBLIC_BASE_URL/sms` (step 8). The South African number keeps `PUBLIC_BASE_URL/voice`; Kopallo knows from `MISSED_CALL_LINES` to refuse and ring back.
+
+**Try it:** ring the South African number from a South African cellphone and hang up when it sounds busy; Kopallo should ring within about 5 minutes. On a US call, say "can you call me back in 20 minutes?". Text the US number "call me in 2 minutes".
+
 ---
 
 ## Troubleshooting
@@ -173,6 +275,10 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | `unhandled_error` with `Missing required environment variable` | Add that variable in step 7. |
 | Photos are ignored | The texting phone isn't US or Canadian, the number isn't in `PHOTO_TEXT_NUMBERS`, or `MAX_PHOTOS_PER_CALL` was reached. |
 | Tool errors mentioning `eager_input_streaming` | Set `EAGER_TOOL_STREAMING` to `false`. |
+| `missed_call_answered` | No callback could be booked: the caller's number isn't a South African cellphone or US number, a daily callback limit was reached, or `callback_schedule_failed` shows a scheduler permission problem (10a, 10b). |
+| `callback_placed`, but no ring | Twilio refused the call: check **Monitor** → **Logs** → **Calls** in Twilio, and the Geo permissions in 10c. |
+| `callback_machine` | Voicemail picked up, so Kopallo hung up. |
+| Text booking gets no reply on a US phone | The US number isn't registered for texting yet (10d). The call should still come. |
 
 ## Adding the physics checker
 
@@ -182,6 +288,8 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 
 - Twilio numbers: US local $1.15 a month; South African local $1.50 a month.
 - Twilio per call minute: ConversationRelay $0.07, plus $0.0085 on the US number, $0.0107 on the South African number, or $0.004 from the website button.
-- AWS: Lambda, API Gateway and DynamoDB are cents for a hackathon's worth of calls; Claude Haiku 5.5 is a fraction of a cent per reply.
+- Callbacks are calls Kopallo pays for: about $0.05 a minute from the South African number to a South African cellphone, about $0.014 a minute from the US number to a US phone, plus ConversationRelay's $0.07. Answering-machine detection adds $0.0075 per callback.
+- Texts: a recap to a South African cellphone is about $0.14 per part (a recap is one or two parts). Texts to US phones are under a cent each plus carrier fees, after registration (10d).
+- AWS: Lambda, API Gateway, DynamoDB and EventBridge Scheduler are cents for a hackathon's worth of calls; Claude Haiku 5.5 is a fraction of a cent per reply.
 
 Set a billing alarm in both consoles before sharing the number.

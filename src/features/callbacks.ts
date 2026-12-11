@@ -1,0 +1,165 @@
+import type { Config } from "../config";
+import type { Job } from "../context";
+import { dayKey, endOfDayPlus } from "../callerKey";
+import { seal, unseal } from "../crypto/seal";
+import type { CallStore } from "../store/types";
+import { hourIn } from "./localTime";
+import { callbacksOn, reachable, timeZoneFor } from "./reach";
+
+/** What Kopallo needs from outside AWS Lambda and DynamoDB: the scheduler and Twilio. */
+export interface Ports {
+  /** Starts `job` once, at `at`, through EventBridge Scheduler. */
+  createSchedule(name: string, at: Date, job: Job): Promise<void>;
+  /** Deletes a schedule; a schedule that is already gone is fine. */
+  deleteSchedule(name: string): Promise<void>;
+  /** Rings `to` from our number `from`. Returns Twilio's call SID. */
+  placeCall(to: string, from: string): Promise<string>;
+  sendSms(to: string, from: string, body: string): Promise<void>;
+}
+
+export interface CallbackDeps {
+  cfg: Config;
+  store: CallStore;
+  ports: Ports;
+  now(): number;
+  newId(): string;
+  log(event: string, detail?: Record<string, unknown>): void;
+}
+
+/** "missed": rung back a few minutes after a missed call. "booked": a day and time the learner chose. */
+export type CallbackKind = "missed" | "booked";
+
+export type BookFailure = "off" | "unreachable" | "bad-time" | "too-soon" | "outside-hours" | "too-far" | "limit" | "failed";
+export type BookResult = { ok: true; dueAt: number; zone: string; existing: boolean } | { ok: false; reason: BookFailure };
+
+/** A call wanted within this long counts as "now", so the hours don't apply: the learner is clearly awake. */
+export const SOON_MS = 15 * 60_000;
+const MIN_LEAD_MS = 60_000;
+const KEEP_AFTER_DUE_SECONDS = 24 * 60 * 60;
+
+const sec = (ms: number) => Math.floor(ms / 1000);
+const recordKey = (id: string) => `callback#${id}`;
+const nextKey = (kind: CallbackKind, callerKey: string) => `cbnext#${kind}#${callerKey}`;
+export const scheduleName = (id: string) => `kopallo-cb-${id}`;
+
+/** Why `dueAt` can't be booked, or null when it can. */
+export function timeProblem(cfg: Config, dueAt: number, now: number, zone: string): BookFailure | null {
+  if (!Number.isFinite(dueAt)) return "bad-time";
+  if (dueAt < now + MIN_LEAD_MS - 1000) return "too-soon";
+  if (dueAt <= now + SOON_MS) return null;
+  if (dueAt > now + cfg.callbackMaxDaysAhead * 86_400_000) return "too-far";
+  const { hour, minute } = hourIn(dueAt, zone);
+  const tooEarly = hour < cfg.callbackFirstHour;
+  const tooLate = hour > cfg.callbackLastHour || (hour === cfg.callbackLastHour && minute > 0);
+  return tooEarly || tooLate ? "outside-hours" : null;
+}
+
+/**
+ * Books a callback. A learner has at most one of each kind: a new booking
+ * replaces the old one, and a second missed call while one is waiting
+ * changes nothing. The number is kept sealed, and only until the call.
+ */
+export async function bookCallback(
+  deps: CallbackDeps,
+  req: { callerKey: string; learner: string; line: string; dueAt: number; kind: CallbackKind },
+): Promise<BookResult> {
+  const { cfg, store } = deps;
+  if (!callbacksOn(cfg)) return { ok: false, reason: "off" };
+  if (!reachable(req.learner, cfg.callbackCountries) || !cfg.callbackLines.includes(req.line)) {
+    return { ok: false, reason: "unreachable" };
+  }
+  const now = deps.now();
+  const zone = timeZoneFor(cfg, req.learner);
+  const problem = timeProblem(cfg, req.dueAt, now, zone);
+  if (problem) return { ok: false, reason: problem };
+
+  if (req.kind === "missed") {
+    const waiting = await store.getRecord(nextKey("missed", req.callerKey), sec(now));
+    if (waiting && typeof waiting.dueAt === "number" && waiting.dueAt > now) {
+      return { ok: true, dueAt: waiting.dueAt, zone, existing: true };
+    }
+  }
+
+  const day = dayKey(now);
+  const expires = endOfDayPlus(now);
+  if (!(await store.countWithin(`callbacks#${req.callerKey}#${day}`, cfg.maxCallbacksPerCallerPerDay, expires))) {
+    return { ok: false, reason: "limit" };
+  }
+  if (!(await store.countWithin(`callbacks#${day}`, cfg.maxCallbacksPerDay, expires))) {
+    deps.log("callback_daily_total_reached");
+    return { ok: false, reason: "limit" };
+  }
+
+  await cancelCallback(deps, req.callerKey, req.kind);
+
+  const id = deps.newId();
+  const keepUntil = sec(req.dueAt) + KEEP_AFTER_DUE_SECONDS;
+  await store.putRecord(
+    recordKey(id),
+    { learner: seal(cfg.callerHashSecret, req.learner), line: req.line, kind: req.kind, callerKey: req.callerKey, dueAt: req.dueAt },
+    keepUntil,
+  );
+  await store.putRecord(nextKey(req.kind, req.callerKey), { id, dueAt: req.dueAt }, keepUntil);
+  try {
+    await deps.ports.createSchedule(scheduleName(id), new Date(req.dueAt), { kind: "callback", id });
+  } catch (err) {
+    await store.deleteRecord(recordKey(id));
+    await store.deleteRecord(nextKey(req.kind, req.callerKey));
+    deps.log("callback_schedule_failed", { error: err instanceof Error ? err.name : "unknown" });
+    return { ok: false, reason: "failed" };
+  }
+  deps.log("callback_booked", { kind: req.kind, inSeconds: sec(req.dueAt - now) });
+  return { ok: true, dueAt: req.dueAt, zone, existing: false };
+}
+
+/** Cancels the learner's waiting callback of this kind. False when there was none. */
+export async function cancelCallback(deps: CallbackDeps, callerKey: string, kind: CallbackKind): Promise<boolean> {
+  const next = await deps.store.takeRecord(nextKey(kind, callerKey), sec(deps.now()));
+  if (!next || typeof next.id !== "string") return false;
+  await deps.store.deleteRecord(recordKey(next.id));
+  try {
+    await deps.ports.deleteSchedule(scheduleName(next.id));
+  } catch (err) {
+    // The record is gone, so the scheduled run would find nothing to do.
+    deps.log("callback_unschedule_failed", { error: err instanceof Error ? err.name : "unknown" });
+  }
+  return true;
+}
+
+/** When the learner's booked callback is due, or null. */
+export async function bookedAt(deps: Pick<CallbackDeps, "store" | "now">, callerKey: string): Promise<number | null> {
+  const next = await deps.store.getRecord(nextKey("booked", callerKey), sec(deps.now()));
+  return next && typeof next.dueAt === "number" && next.dueAt > deps.now() ? next.dueAt : null;
+}
+
+/**
+ * Runs when EventBridge Scheduler fires: takes the booking (so it can only
+ * ever ring once) and rings the learner from the line they used.
+ */
+export async function runCallback(deps: CallbackDeps, id: string): Promise<"called" | "gone" | "unreachable" | "failed"> {
+  const { cfg, store } = deps;
+  const rec = await store.takeRecord(recordKey(id), sec(deps.now()));
+  if (!rec) {
+    deps.log("callback_gone", { id });
+    return "gone";
+  }
+  const kind = rec.kind === "booked" ? "booked" : "missed";
+  if (typeof rec.callerKey === "string") {
+    const next = await store.getRecord(nextKey(kind, rec.callerKey), sec(deps.now()));
+    if (next?.id === id) await store.deleteRecord(nextKey(kind, rec.callerKey));
+  }
+  const learner = typeof rec.learner === "string" ? unseal(cfg.callerHashSecret, rec.learner) : null;
+  const line = typeof rec.line === "string" ? rec.line : "";
+  if (!callbacksOn(cfg) || !learner || !reachable(learner, cfg.callbackCountries) || !cfg.callbackLines.includes(line)) {
+    deps.log("callback_unreachable", { id });
+    return "unreachable";
+  }
+  try {
+    const callSid = await deps.ports.placeCall(learner, line);
+    deps.log("callback_placed", { id, kind, callSid });
+    return "called";
+  } catch (err) {
+    deps.log("callback_failed", { id, error: err instanceof Error ? err.message.slice(0, 160) : "unknown" });
+    return "failed";
+  }
+}

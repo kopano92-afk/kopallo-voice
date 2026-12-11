@@ -46,6 +46,40 @@ export interface Config {
   allowedOrigin: string | null;
   /** This function's own name, for handing slow photo work to a second run. */
   functionName: string | null;
+
+  /**
+   * Callbacks. Our own numbers that may ring a learner back (E.164). Empty
+   * turns off every callback: missed-call, voice-booked and text-booked.
+   */
+  callbackLines: string[];
+  /** Lines that reject a call (so the learner pays nothing) and ring back. */
+  missedCallLines: string[];
+  callbackDelaySeconds: number;
+  /** Country codes a callback may go to, like "+27" and "+1". */
+  callbackCountries: string[];
+  /** Time zone per country code, for booking times the learner says. */
+  timeZones: { prefix: string; zone: string }[];
+  /** Booked callbacks only between these hours, learner's time (24-hour). */
+  callbackFirstHour: number;
+  callbackLastHour: number;
+  callbackMaxDaysAhead: number;
+  maxCallbacksPerCallerPerDay: number;
+  maxCallbacksPerDay: number;
+  /** IAM role EventBridge Scheduler uses to start this function. */
+  schedulerRoleArn: string | null;
+  /** This function's ARN, the target of each scheduled callback. */
+  callbackTargetArn: string | null;
+  /** Hang up when an answering machine picks up a callback. */
+  machineDetection: boolean;
+  maxTextRepliesPerCallerPerDay: number;
+
+  /** Days a learner's mistake notes are kept, with their yes. 0 turns memory off. */
+  memoryDays: number;
+
+  /** Sender of the recap text: one of our numbers, or a sender name like "Kopallo". Null turns recaps off. */
+  recapFrom: string | null;
+  recapCountries: string[];
+  maxRecapsPerCallerPerDay: number;
 }
 
 function required(name: string): string {
@@ -79,6 +113,46 @@ function numberList(name: string): string[] | null {
   return list;
 }
 
+function prefixList(name: string, fallback: string): string[] {
+  const list = (optional(name) ?? fallback).split(",").map((p) => p.trim()).filter(Boolean);
+  for (const p of list) {
+    if (!/^\+[1-9][0-9]{0,3}$/.test(p)) throw new Error(`${name} must be country codes like +27,+1`);
+  }
+  return list;
+}
+
+function timeZoneList(name: string, fallback: string): { prefix: string; zone: string }[] {
+  const out: { prefix: string; zone: string }[] = [];
+  for (const pair of (optional(name) ?? fallback).split(",").map((p) => p.trim()).filter(Boolean)) {
+    const [prefix, zone] = pair.split("=").map((p) => p.trim());
+    if (!prefix || !/^\+[1-9][0-9]{0,3}$/.test(prefix) || !zone) throw new Error(`${name} must look like +27=Africa/Johannesburg,+1=America/New_York`);
+    try {
+      new Intl.DateTimeFormat("en-GB", { timeZone: zone });
+    } catch {
+      throw new Error(`${name}: unknown time zone ${zone}`);
+    }
+    out.push({ prefix, zone });
+  }
+  if (out.length === 0) throw new Error(`${name} needs at least one entry`);
+  // Longest code first, so +1 doesn't win over a longer code that starts with 1.
+  return out.sort((a, b) => b.prefix.length - a.prefix.length);
+}
+
+function hours(name: string, fallback: string): [number, number] {
+  const m = /^(\d{1,2})-(\d{1,2})$/.exec(optional(name) ?? fallback);
+  const first = m ? Number(m[1]) : NaN;
+  const last = m ? Number(m[2]) : NaN;
+  if (!(first >= 0 && last <= 23 && first < last)) throw new Error(`${name} must look like 7-20 (first and last hour, 24-hour clock)`);
+  return [first, last];
+}
+
+function sender(name: string): string | null {
+  const v = optional(name);
+  if (v === null) return null;
+  if (/^\+[1-9][0-9]{6,14}$/.test(v) || /^(?=.*[A-Za-z])[A-Za-z0-9 ]{1,11}$/.test(v)) return v;
+  throw new Error(`${name} must be a phone number like +15551234567 or a sender name of up to 11 letters and digits`);
+}
+
 function oneOf<T extends string>(name: string, allowed: readonly T[], fallback: T): T {
   const raw = optional(name);
   if (raw === null) return fallback;
@@ -98,6 +172,19 @@ export function loadConfig(): Config {
   if (!/^AC[0-9a-f]{32}$/.test(accountSid)) throw new Error("TWILIO_ACCOUNT_SID does not look like an Account SID");
   const hashSecret = required("CALLER_HASH_SECRET");
   if (hashSecret.length < 32) throw new Error("CALLER_HASH_SECRET must be at least 32 characters");
+
+  const callbackLines = numberList("CALLBACK_LINES") ?? [];
+  const missedCallLines = numberList("MISSED_CALL_LINES") ?? [];
+  for (const n of missedCallLines) {
+    if (!callbackLines.includes(n)) throw new Error("Every number in MISSED_CALL_LINES must also be in CALLBACK_LINES");
+  }
+  const schedulerRoleArn = optional("SCHEDULER_ROLE_ARN");
+  const callbackTargetArn = optional("CALLBACK_TARGET_ARN");
+  if (callbackLines.length > 0) {
+    if (!schedulerRoleArn?.startsWith("arn:aws:iam::")) throw new Error("SCHEDULER_ROLE_ARN must be set to an IAM role ARN when CALLBACK_LINES is set");
+    if (!callbackTargetArn?.startsWith("arn:aws:lambda:")) throw new Error("CALLBACK_TARGET_ARN must be set to this function's ARN when CALLBACK_LINES is set");
+  }
+  const [callbackFirstHour, callbackLastHour] = hours("CALLBACK_HOURS", "7-20");
 
   return {
     twilioAccountSid: accountSid,
@@ -126,6 +213,24 @@ export function loadConfig(): Config {
     tokenAccessCode: optional("TOKEN_ACCESS_CODE"),
     allowedOrigin: optional("ALLOWED_ORIGIN"),
     functionName: optional("AWS_LAMBDA_FUNCTION_NAME"),
+    callbackLines,
+    missedCallLines,
+    callbackDelaySeconds: int("CALLBACK_DELAY_SECONDS", 300, 60, 3600),
+    callbackCountries: prefixList("CALLBACK_COUNTRIES", "+27,+1"),
+    timeZones: timeZoneList("TIME_ZONES", "+27=Africa/Johannesburg,+1=America/New_York"),
+    callbackFirstHour,
+    callbackLastHour,
+    callbackMaxDaysAhead: int("CALLBACK_MAX_DAYS_AHEAD", 14, 1, 60),
+    maxCallbacksPerCallerPerDay: int("MAX_CALLBACKS_PER_CALLER_PER_DAY", 3, 1, 50),
+    maxCallbacksPerDay: int("MAX_CALLBACKS_PER_DAY", 50, 1, 5000),
+    schedulerRoleArn,
+    callbackTargetArn,
+    machineDetection: (optional("CALLBACK_MACHINE_DETECTION") ?? "true") === "true",
+    maxTextRepliesPerCallerPerDay: int("MAX_TEXT_REPLIES_PER_CALLER_PER_DAY", 5, 0, 50),
+    memoryDays: int("MEMORY_DAYS", 30, 0, 365),
+    recapFrom: sender("RECAP_FROM"),
+    recapCountries: prefixList("RECAP_COUNTRIES", "+27,+1"),
+    maxRecapsPerCallerPerDay: int("MAX_RECAPS_PER_CALLER_PER_DAY", 2, 1, 20),
   };
 }
 

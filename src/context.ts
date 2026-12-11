@@ -1,4 +1,9 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
+import { CreateScheduleCommand, DeleteScheduleCommand, SchedulerClient } from "@aws-sdk/client-scheduler";
+import twilio from "twilio";
+import type { Ports } from "./features/callbacks";
+import { makeToolRunner } from "./features/tools";
+import { readBookingText, type BookingRequest } from "./tutor/bookingReader";
 import { callbackEndpoint, config, type Config } from "./config";
 import { DynamoCallStore } from "./store/dynamo";
 import type { CallStore } from "./store/types";
@@ -9,7 +14,11 @@ import { fetchTwilioMedia, readPhoto } from "./tutor/vision";
 import { makeSender } from "./ws/send";
 
 /** Work that runs in a second, asynchronous run of this same function. */
-export type Job = { kind: "photo"; connectionId: string; mediaUrl: string } | { kind: "photo-limit"; connectionId: string };
+export type Job =
+  | { kind: "photo"; connectionId: string; mediaUrl: string }
+  | { kind: "photo-limit"; connectionId: string }
+  /** Started by EventBridge Scheduler when a callback is due. */
+  | { kind: "callback"; id: string };
 
 /** Everything the handlers need, so tests can swap in fakes. */
 export interface AppContext {
@@ -22,6 +31,10 @@ export interface AppContext {
   readTwilioPhoto(mediaUrl: string): Promise<PhotoReading>;
   /** Reads the working in a photo uploaded from the website. */
   readImage(image: { bytes: Uint8Array; type: ImageType }): Promise<PhotoReading>;
+  /** Reads what a learner's text asks for ("call me at 4"). `now` is their date and time in words. */
+  readBookingText(text: string, now: string): Promise<BookingRequest>;
+  /** The scheduler and Twilio's REST API, for callbacks and recap texts. */
+  ports: Ports;
   newId(): string;
 }
 
@@ -37,6 +50,53 @@ export function appContext(): AppContext {
   const cfg = config();
   const store = new DynamoCallStore(cfg.table);
   const lambda = new LambdaClient({});
+  const scheduler = new SchedulerClient({});
+  let rest: ReturnType<typeof twilio> | null = null;
+  const twilioRest = () => (rest ??= twilio(cfg.twilioAccountSid, cfg.twilioAuthToken, { timeout: 10_000 }));
+  const newId = () => crypto.randomUUID();
+  const ports: Ports = {
+    async createSchedule(name, at, job) {
+      if (!cfg.callbackTargetArn || !cfg.schedulerRoleArn) throw new Error("Callbacks are not set up");
+      await scheduler.send(
+        new CreateScheduleCommand({
+          Name: name,
+          GroupName: "default",
+          ScheduleExpression: `at(${at.toISOString().slice(0, 19)})`,
+          ScheduleExpressionTimezone: "UTC",
+          FlexibleTimeWindow: { Mode: "OFF" },
+          ActionAfterCompletion: "DELETE",
+          Target: {
+            Arn: cfg.callbackTargetArn,
+            RoleArn: cfg.schedulerRoleArn,
+            Input: JSON.stringify({ kopalloJob: job }),
+            RetryPolicy: { MaximumRetryAttempts: 2, MaximumEventAgeInSeconds: 300 },
+          },
+        }),
+      );
+    },
+    async deleteSchedule(name) {
+      try {
+        await scheduler.send(new DeleteScheduleCommand({ Name: name, GroupName: "default" }));
+      } catch (err) {
+        if (!(err instanceof Error && err.name === "ResourceNotFoundException")) throw err;
+      }
+    },
+    async placeCall(to, from) {
+      const call = await twilioRest().calls.create({
+        to,
+        from,
+        url: `${cfg.publicBaseUrl}/callback-answer`,
+        method: "POST",
+        timeout: 30,
+        timeLimit: cfg.maxCallSeconds + 60,
+        ...(cfg.machineDetection ? { machineDetection: "Enable", machineDetectionTimeout: 8 } : {}),
+      });
+      return call.sid;
+    },
+    async sendSms(to, from, body) {
+      await twilioRest().messages.create({ to, from, body });
+    },
+  };
   cached = {
     cfg,
     store,
@@ -54,6 +114,7 @@ export function appContext(): AppContext {
       now: () => Date.now(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       log,
+      tools: makeToolRunner({ cfg, store, ports, now: () => Date.now(), newId, log }),
     },
     async startJob(job) {
       if (!cfg.functionName) throw new Error("AWS_LAMBDA_FUNCTION_NAME is not set");
@@ -72,7 +133,9 @@ export function appContext(): AppContext {
     async readImage(image) {
       return readPhoto(bedrock(), cfg.model, image);
     },
-    newId: () => crypto.randomUUID(),
+    readBookingText: (text, now) => readBookingText(bedrock(), cfg.model, text, now),
+    ports,
+    newId,
   };
   return cached;
 }

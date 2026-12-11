@@ -15,7 +15,26 @@ export interface CallState {
   heardNote: string;
   /** Things said (or notes) that no turn has answered yet, oldest first. */
   pending: string[];
+  /** The Kopallo number this call is on (E.164), or null for a website call. */
+  line: string | null;
+  /** The learner's number, sealed (encrypted), for a callback or recap text. Null on website calls. */
+  learnerSealed: string | null;
+  /** The recap the learner agreed to get by SMS when the call ends. */
+  recap: string | null;
 }
+
+/** What the WebSocket setup message tells us about a call. */
+export interface CallSetup {
+  callSid: string;
+  callerKey: string;
+  /** A note for the first turn: photo route, time, callbacks, memory, recap. */
+  firstNote: string;
+  line: string | null;
+  learnerSealed: string | null;
+}
+
+/** A small stored record outside a call (a booked callback, notes for next time). */
+export type RecordData = Record<string, string | number | string[]>;
 
 export type AcquireResult =
   | { status: "acquired"; state: CallState }
@@ -30,8 +49,10 @@ export type AcquireResult =
  */
 export interface CallStore {
   createCall(connectionId: string, now: number): Promise<void>;
-  /** Records who is calling and sets a note for the first turn (how photos can be sent). */
-  setupCall(connectionId: string, callSid: string, callerKey: string, firstNote: string): Promise<void>;
+  /** Records who is calling and sets a note for the first turn. */
+  setupCall(connectionId: string, setup: CallSetup): Promise<void>;
+  /** Keeps the recap to text when the call ends (replaces any earlier one). */
+  setRecap(connectionId: string, recap: string): Promise<void>;
   getCall(connectionId: string): Promise<CallState | null>;
   /** Adds text for the next turn and makes `turnId` the one that should answer. */
   enqueue(connectionId: string, text: string, turnId: string): Promise<boolean>;
@@ -49,6 +70,14 @@ export interface CallStore {
 
   /** Adds one to a counter and says whether it is still within `limit`. */
   countWithin(key: string, limit: number, expiresAt: number): Promise<boolean>;
+
+  /** Records that expire on their own (`expiresAt` in epoch seconds). */
+  putRecord(key: string, data: RecordData, expiresAt: number): Promise<void>;
+  /** Null when missing or past its expiry. */
+  getRecord(key: string, nowSeconds: number): Promise<RecordData | null>;
+  /** Deletes and returns a record, so only one caller ever gets it. */
+  takeRecord(key: string, nowSeconds: number): Promise<RecordData | null>;
+  deleteRecord(key: string): Promise<void>;
 }
 
 /** A turn's lock is treated as abandoned after this long (a crashed run). */

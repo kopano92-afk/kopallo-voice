@@ -20,6 +20,7 @@
     "@aws-sdk/client-apigatewaymanagementapi": "^3.1189.0",
     "@aws-sdk/client-dynamodb": "^3.1189.0",
     "@aws-sdk/client-lambda": "^3.1189.0",
+    "@aws-sdk/client-scheduler": "^3.1189.0",
     "@aws-sdk/lib-dynamodb": "^3.1189.0",
     "mathjs": "^15.3.0",
     "twilio": "^6.4.0"

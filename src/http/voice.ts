@@ -1,7 +1,8 @@
 import type { AppContext } from "../context";
 import { callerKey, dayKey, endOfDayPlus } from "../callerKey";
 import { photoWayFor, welcomeFor } from "../twilio/photoWay";
-import { conversationRelayTwiml, sayAndHangUp } from "../twilio/twiml";
+import { conversationRelayTwiml, sayAndHangUp, twimlDocument } from "../twilio/twiml";
+import { bookCallback } from "../features/callbacks";
 import { forbidden, formParams, verifyTwilioWebhook, xml, type HttpEvent, type HttpResult } from "./common";
 
 export const DAILY_LIMIT_MESSAGE =
@@ -20,7 +21,30 @@ export async function handleVoice(ctx: AppContext, event: HttpEvent): Promise<Ht
 
   const now = ctx.turn.now();
   const from = params.From ?? "";
+  const to = params.To ?? "";
   const expires = endOfDayPlus(now);
+
+  // A missed-call line: refuse the call, so it costs the learner nothing,
+  // and ring them back a few minutes later. If no callback can be booked
+  // (a limit, or a number Kopallo can't ring), the call is answered instead.
+  if (cfg.missedCallLines.includes(to) && !from.startsWith("client:")) {
+    const r = await bookCallback(
+      { cfg, store, ports: ctx.ports, now: ctx.turn.now, newId: ctx.newId, log: ctx.turn.log },
+      {
+        callerKey: callerKey(cfg.callerHashSecret, from || "unknown"),
+        learner: from,
+        line: to,
+        dueAt: now + cfg.callbackDelaySeconds * 1000,
+        kind: "missed",
+      },
+    );
+    if (r.ok) {
+      ctx.turn.log("missed_call", { callSid: params.CallSid ?? null, alreadyBooked: r.existing });
+      return xml(twimlDocument('<Reject reason="busy"/>'));
+    }
+    ctx.turn.log("missed_call_answered", { reason: r.reason });
+  }
+
   if (from.startsWith("client:")) {
     const ok = await store.countWithin(`webcalls#${dayKey(now)}`, cfg.maxWebCallsPerDay, expires);
     if (!ok) return xml(sayAndHangUp(WEB_LIMIT_MESSAGE));

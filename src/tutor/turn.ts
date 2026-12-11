@@ -10,6 +10,7 @@ import { HistoryTooLargeError } from "../store/dynamo";
 import { endSession, textToken } from "../twilio/messages";
 import { CHECK_TOOL_NAME, SYSTEM_PROMPT, checkTool, readToolLines, runCheck } from "./prompt";
 import { SpeechChunker } from "./speech";
+import { FEATURE_TOOLS, FEATURE_TOOL_NAMES, type ToolRunner } from "../features/tools";
 
 /**
  * Streams one Claude reply. `onText` gets each piece of visible text as it
@@ -39,6 +40,8 @@ export interface TurnDeps {
   sleep(ms: number): Promise<void>;
   /** Logs ids and outcomes only, never what anyone said. */
   log(event: string, detail?: Record<string, unknown>): void;
+  /** Runs callback, memory and recap tools. Without it those tools answer that they aren't available. */
+  tools?: ToolRunner;
 }
 
 export type TurnOutcome = "answered" | "superseded" | "gone" | "busy" | "empty" | "refused" | "error" | "ended";
@@ -95,7 +98,7 @@ export function buildParams(
     model: settings.model,
     max_tokens: MAX_TOKENS,
     system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
-    tools: [checkTool(settings.eagerToolStreaming)],
+    tools: [checkTool(settings.eagerToolStreaming), ...FEATURE_TOOLS],
     tool_choice: allowTools ? { type: "auto" } : { type: "none" },
     thinking: settings.thinking === "disabled" ? { type: "disabled" } : { type: "adaptive" },
     output_config: { effort: settings.effort },
@@ -103,25 +106,43 @@ export function buildParams(
   };
 }
 
-function toolResults(message: Message): ToolResultBlockParam[] {
+async function toolResults(
+  deps: TurnDeps,
+  connectionId: string,
+  state: CallState,
+  message: Message,
+): Promise<ToolResultBlockParam[]> {
   const out: ToolResultBlockParam[] = [];
   for (const block of message.content) {
     if (block.type !== "tool_use") continue;
-    if (block.name !== CHECK_TOOL_NAME) {
+    if (block.name === CHECK_TOOL_NAME) {
+      const lines = readToolLines(block.input);
+      out.push(
+        lines
+          ? { type: "tool_result", tool_use_id: block.id, content: runCheck(lines) }
+          : {
+              type: "tool_result",
+              tool_use_id: block.id,
+              is_error: true,
+              content: 'INVALID_INPUT: give "lines" as 1 to 40 non-empty strings of at most 200 characters each.',
+            },
+      );
+      continue;
+    }
+    if (!FEATURE_TOOL_NAMES.has(block.name)) {
       out.push({ type: "tool_result", tool_use_id: block.id, is_error: true, content: `Unknown tool ${block.name}.` });
       continue;
     }
-    const lines = readToolLines(block.input);
-    out.push(
-      lines
-        ? { type: "tool_result", tool_use_id: block.id, content: runCheck(lines) }
-        : {
-            type: "tool_result",
-            tool_use_id: block.id,
-            is_error: true,
-            content: 'INVALID_INPUT: give "lines" as 1 to 40 non-empty strings of at most 200 characters each.',
-          },
-    );
+    let answer: { content: string; isError?: boolean };
+    try {
+      answer = deps.tools
+        ? await deps.tools(connectionId, state, block.name, block.input)
+        : { content: "Not available on this call. Tell the learner this isn't possible here.", isError: true };
+    } catch (err) {
+      deps.log("tool_failed", { connectionId, tool: block.name, error: err instanceof Error ? err.name : "unknown" });
+      answer = { content: "That didn't work just now. Say sorry and suggest trying again later.", isError: true };
+    }
+    out.push({ type: "tool_result", tool_use_id: block.id, content: answer.content, ...(answer.isError ? { is_error: true } : {}) });
   }
   return out;
 }
@@ -233,7 +254,7 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
       }
       messages.push({ role: "assistant", content: message.content });
       if (message.stop_reason === "tool_use" && hasToolUse) {
-        messages.push({ role: "user", content: toolResults(message) });
+        messages.push({ role: "user", content: await toolResults(deps, connectionId, state, message) });
         continue;
       }
       break;

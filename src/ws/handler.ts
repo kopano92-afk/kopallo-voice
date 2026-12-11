@@ -3,7 +3,11 @@ import { callerKey } from "../callerKey";
 import { parseIncoming } from "../twilio/messages";
 import { header, validTwilioSignature } from "../twilio/signature";
 import { runTurn } from "../tutor/turn";
-import { photoNoteFor, photoWayFor } from "../twilio/photoWay";
+import { photoWayFor } from "../twilio/photoWay";
+import { seal, unseal } from "../crypto/seal";
+import { firstNote } from "../features/firstNote";
+import { callbacksOn, reachable } from "../features/reach";
+import { dayKey, endOfDayPlus } from "../callerKey";
 
 /** The parts of an API Gateway WebSocket event this handler reads. */
 export interface WsEvent {
@@ -41,6 +45,11 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
   if (routeKey === "$disconnect") {
     const call = await store.getCall(connectionId);
     if (call?.callerKey) await store.unlinkCaller(call.callerKey, connectionId);
+    if (call?.recap && call.learnerSealed && call.callerKey) {
+      await sendRecap(ctx, call.callerKey, call.learnerSealed, call.recap).catch((err) =>
+        ctx.turn.log("recap_failed", { error: err instanceof Error ? err.name : "unknown" }),
+      );
+    }
     await store.deleteCall(connectionId);
     ctx.turn.log("ws_closed", { connectionId });
     return { statusCode: 200 };
@@ -56,10 +65,29 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
         ctx.turn.log("ws_setup_wrong_account", { connectionId });
         return { statusCode: 200 };
       }
-      const key = callerKey(cfg.callerHashSecret, message.from || message.callSid);
+      // On a callback Kopallo placed the call, so the learner is the one called.
+      const outbound = message.direction?.startsWith("outbound") ?? false;
+      const learner = (outbound ? message.to : message.from) || "";
+      const ourNumber = (outbound ? message.from : message.to) || "";
+      const web = !learner || learner.startsWith("client:");
+      const key = callerKey(cfg.callerHashSecret, learner || message.callSid);
+      const keepNumber = !web && ((callbacksOn(cfg) && reachable(learner, cfg.callbackCountries)) || (cfg.recapFrom !== null && reachable(learner, cfg.recapCountries)));
       try {
-        const way = photoWayFor(cfg, message.from, message.to);
-        await store.setupCall(connectionId, message.callSid, key, photoNoteFor(way));
+        const line = web ? null : ourNumber || null;
+        const note = await firstNote(cfg, store, ctx.turn.now(), {
+          learner,
+          line,
+          callerKey: key,
+          photoWay: photoWayFor(cfg, learner, ourNumber),
+          callback: outbound,
+        });
+        await store.setupCall(connectionId, {
+          callSid: message.callSid,
+          callerKey: key,
+          firstNote: note,
+          line,
+          learnerSealed: keepNumber ? seal(cfg.callerHashSecret, learner) : null,
+        });
       } catch (err) {
         ctx.turn.log("ws_setup_failed", { connectionId, error: err instanceof Error ? err.name : "unknown" });
         return { statusCode: 200 };
@@ -89,5 +117,23 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
     case "dtmf":
     default:
       return { statusCode: 200 };
+  }
+}
+
+/** Texts the recap the learner agreed to, once the call has ended. */
+async function sendRecap(ctx: AppContext, key: string, learnerSealed: string, body: string): Promise<void> {
+  const { cfg, store } = ctx;
+  const learner = unseal(cfg.callerHashSecret, learnerSealed);
+  if (!cfg.recapFrom || !learner || !reachable(learner, cfg.recapCountries)) return;
+  const now = ctx.turn.now();
+  if (!(await store.countWithin(`recaps#${key}#${dayKey(now)}`, cfg.maxRecapsPerCallerPerDay, endOfDayPlus(now)))) {
+    ctx.turn.log("recap_limit");
+    return;
+  }
+  try {
+    await ctx.ports.sendSms(learner, cfg.recapFrom, body);
+    ctx.turn.log("recap_sent");
+  } catch (err) {
+    ctx.turn.log("recap_failed", { error: err instanceof Error ? err.message.slice(0, 160) : "unknown" });
   }
 }

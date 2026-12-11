@@ -1,6 +1,7 @@
 import type { AppContext, Job } from "../context";
 import { runCheck } from "../tutor/prompt";
 import { runTurn, type TurnOutcome } from "../tutor/turn";
+import { runCallback } from "../features/callbacks";
 import type { PhotoReading } from "../tutor/vision";
 
 const NOTE_LIMIT =
@@ -18,6 +19,9 @@ export function photoNote(lines: string[]): string {
 export function parseJob(value: unknown): Job | null {
   if (!value || typeof value !== "object") return null;
   const j = value as Record<string, unknown>;
+  if (j.kind === "callback") {
+    return typeof j.id === "string" && /^[A-Za-z0-9-]{1,64}$/.test(j.id) ? { kind: "callback", id: j.id } : null;
+  }
   if (typeof j.connectionId !== "string" || !j.connectionId || j.connectionId.length > 128) return null;
   if (j.kind === "photo-limit") return { kind: "photo-limit", connectionId: j.connectionId };
   if (j.kind === "photo" && typeof j.mediaUrl === "string" && j.mediaUrl.length < 512) {
@@ -58,7 +62,18 @@ export async function talkThroughPhoto(
   return outcome;
 }
 
-/** Runs an asynchronous job started by POST /sms. */
+/** Runs an asynchronous job: a photo from POST /sms, or a callback that is due. */
 export async function runJob(ctx: AppContext, job: Job): Promise<void> {
-  await talkThroughPhoto(ctx, job.connectionId, job.kind === "photo-limit" ? "limit" : () => ctx.readTwilioPhoto(job.mediaUrl));
+  if (job.kind === "callback") {
+    await runCallback(
+      { cfg: ctx.cfg, store: ctx.store, ports: ctx.ports, now: ctx.turn.now, newId: ctx.newId, log: ctx.turn.log },
+      job.id,
+    );
+    return;
+  }
+  if (job.kind === "photo-limit") {
+    await talkThroughPhoto(ctx, job.connectionId, "limit");
+    return;
+  }
+  await talkThroughPhoto(ctx, job.connectionId, () => ctx.readTwilioPhoto(job.mediaUrl));
 }

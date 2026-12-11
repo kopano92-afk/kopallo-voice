@@ -1,6 +1,6 @@
 import type { MessageParam } from "@anthropic-ai/sdk/resources/messages";
 import { packHistory } from "../src/store/dynamo";
-import { LOCK_STALE_MS, type AcquireResult, type CallState, type CallStore } from "../src/store/types";
+import { LOCK_STALE_MS, type AcquireResult, type CallSetup, type CallState, type CallStore, type RecordData } from "../src/store/types";
 
 interface Item extends CallState {
   activeTurn: string;
@@ -13,6 +13,7 @@ export class MemoryStore implements CallStore {
   calls = new Map<string, Item>();
   callers = new Map<string, { connectionId: string; expiresAt: number }>();
   counts = new Map<string, number>();
+  records = new Map<string, { data: RecordData; expiresAt: number }>();
 
   async createCall(connectionId: string, now: number) {
     this.calls.set(connectionId, {
@@ -24,17 +25,26 @@ export class MemoryStore implements CallStore {
       carry: "",
       heardNote: "",
       pending: [],
+      line: null,
+      learnerSealed: null,
+      recap: null,
       activeTurn: "",
       lockTurn: "",
       lockAt: 0,
     });
   }
-  async setupCall(connectionId: string, callSid: string, callerKey: string, firstNote: string) {
+  async setupCall(connectionId: string, setup: CallSetup) {
     const c = this.calls.get(connectionId);
     if (!c) throw Object.assign(new Error("no call"), { name: "ConditionalCheckFailedException" });
-    c.callSid = callSid;
-    c.callerKey = callerKey;
-    c.carry = firstNote;
+    c.callSid = setup.callSid;
+    c.callerKey = setup.callerKey;
+    c.carry = setup.firstNote.slice(0, 4000);
+    c.line = setup.line;
+    c.learnerSealed = setup.learnerSealed;
+  }
+  async setRecap(connectionId: string, recap: string) {
+    const c = this.calls.get(connectionId);
+    if (c) c.recap = recap.slice(0, 1000);
   }
   async getCall(connectionId: string) {
     const c = this.calls.get(connectionId);
@@ -95,5 +105,20 @@ export class MemoryStore implements CallStore {
     if (n >= limit) return false;
     this.counts.set(key, n + 1);
     return true;
+  }
+  async putRecord(key: string, data: RecordData, expiresAt: number) {
+    this.records.set(key, { data: structuredClone(data), expiresAt });
+  }
+  async getRecord(key: string, nowSeconds: number) {
+    const r = this.records.get(key);
+    return r && r.expiresAt > nowSeconds ? structuredClone(r.data) : null;
+  }
+  async takeRecord(key: string, nowSeconds: number) {
+    const r = await this.getRecord(key, nowSeconds);
+    this.records.delete(key);
+    return r;
+  }
+  async deleteRecord(key: string) {
+    this.records.delete(key);
   }
 }

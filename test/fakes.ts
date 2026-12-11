@@ -4,6 +4,9 @@ import type { AppContext, Job } from "../src/context";
 import type { StreamFn, TurnDeps } from "../src/tutor/turn";
 import type { PhotoReading } from "../src/tutor/vision";
 import { MemoryStore } from "./memoryStore";
+import type { Ports } from "../src/features/callbacks";
+import { makeToolRunner } from "../src/features/tools";
+import type { BookingRequest } from "../src/tutor/bookingReader";
 
 export const ACCOUNT_SID = "AC" + "0123456789abcdef".repeat(2);
 export const AUTH_TOKEN = "test-auth-token-0123456789";
@@ -36,6 +39,27 @@ export function testConfig(over: Partial<Config> = {}): Config {
     tokenAccessCode: null,
     allowedOrigin: null,
     functionName: "kopallo-voice",
+    callbackLines: [],
+    missedCallLines: [],
+    callbackDelaySeconds: 300,
+    callbackCountries: ["+27", "+1"],
+    timeZones: [
+      { prefix: "+27", zone: "Africa/Johannesburg" },
+      { prefix: "+1", zone: "America/New_York" },
+    ],
+    callbackFirstHour: 7,
+    callbackLastHour: 20,
+    callbackMaxDaysAhead: 14,
+    maxCallbacksPerCallerPerDay: 3,
+    maxCallbacksPerDay: 50,
+    schedulerRoleArn: null,
+    callbackTargetArn: null,
+    machineDetection: true,
+    maxTextRepliesPerCallerPerDay: 5,
+    memoryDays: 0,
+    recapFrom: null,
+    recapCountries: ["+27", "+1"],
+    maxRecapsPerCallerPerDay: 2,
     ...over,
   };
 }
@@ -73,13 +97,43 @@ export function scriptedStream(replies: Scripted[], calls: MessageCreateParamsNo
   };
 }
 
-export function makeContext(opts: { cfg?: Config; stream?: StreamFn; reading?: PhotoReading | Error } = {}) {
+/** What the fake scheduler and Twilio were asked to do. */
+export interface PortLog {
+  schedules: Map<string, { at: Date; job: Job }>;
+  deleted: string[];
+  calls: { to: string; from: string }[];
+  texts: { to: string; from: string; body: string }[];
+}
+
+export function makeContext(
+  opts: { cfg?: Config; stream?: StreamFn; reading?: PhotoReading | Error; booking?: BookingRequest | Error; now?: () => number } = {},
+) {
   const cfg = opts.cfg ?? testConfig();
   const store = new MemoryStore();
   const sent: { connectionId: string; data: string }[] = [];
   const jobs: Job[] = [];
   const logs: { event: string; detail?: Record<string, unknown> }[] = [];
   let ids = 0;
+  const newId = () => `id-${++ids}`;
+  const now = opts.now ?? (() => Date.now());
+  const portLog: PortLog = { schedules: new Map(), deleted: [], calls: [], texts: [] };
+  const ports: Ports = {
+    async createSchedule(name, at, job) {
+      portLog.schedules.set(name, { at, job });
+    },
+    async deleteSchedule(name) {
+      portLog.deleted.push(name);
+      portLog.schedules.delete(name);
+    },
+    async placeCall(to, from) {
+      portLog.calls.push({ to, from });
+      return "CA" + "0".repeat(32);
+    },
+    async sendSms(to, from, body) {
+      portLog.texts.push({ to, from, body });
+    },
+  };
+  const log = (event: string, detail?: Record<string, unknown>) => logs.push({ event, detail });
   const turn: TurnDeps = {
     store,
     send: async (connectionId, data) => {
@@ -95,9 +149,10 @@ export function makeContext(opts: { cfg?: Config; stream?: StreamFn; reading?: P
       eagerToolStreaming: cfg.eagerToolStreaming,
       maxCallSeconds: cfg.maxCallSeconds,
     },
-    now: () => Date.now(),
+    now,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-    log: (event, detail) => logs.push({ event, detail }),
+    log,
+    tools: makeToolRunner({ cfg, store, ports, now, newId, log }),
   };
   const ctx: AppContext = {
     cfg,
@@ -114,9 +169,14 @@ export function makeContext(opts: { cfg?: Config; stream?: StreamFn; reading?: P
       if (opts.reading instanceof Error) throw opts.reading;
       return opts.reading ?? { readable: false, lines: [] };
     },
-    newId: () => `id-${++ids}`,
+    readBookingText: async () => {
+      if (opts.booking instanceof Error) throw opts.booking;
+      return opts.booking ?? { action: "other" };
+    },
+    ports,
+    newId,
   };
-  return { ctx, store, sent, jobs, logs };
+  return { ctx, store, sent, jobs, logs, portLog };
 }
 
 /** The text frames sent to the caller, parsed. */
