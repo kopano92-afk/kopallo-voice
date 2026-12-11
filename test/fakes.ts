@@ -29,6 +29,7 @@ export function testConfig(over: Partial<Config> = {}): Config {
     maxCallsPerCallerPerDay: 10,
     maxWebCallsPerDay: 50,
     maxPhotosPerCall: 2,
+    photoTextNumbers: null,
     twilioApiKeySid: null,
     twilioApiKeySecret: null,
     twimlAppSid: null,

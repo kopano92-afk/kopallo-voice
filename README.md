@@ -21,7 +21,7 @@ Caller ──phone or browser──▶ Twilio ──POST /voice──▶ Lambda 
 - **Speech in and out** is ConversationRelay: Twilio turns the caller's speech into text and speaks Kopallo's text back. The caller can cut in at any time; Kopallo stops at once and answers what they said instead.
 - **Each reply** comes from Claude Haiku 5.5 on Bedrock, streamed phrase by phrase so Kopallo starts speaking quickly.
 - **The maths** is never judged by the model alone. Claude calls the `check_working` tool, which runs Kopallo's step checker (mathjs, exact numerical checks), and explains its result.
-- **Photos**: from a US or Canadian phone the learner can text a photo to the number; from the website they tap **Send a photo**. Claude reads the lines from the photo, the checker checks them, and Kopallo talks them through on the call. (MMS only works between US and Canadian phones, so learners elsewhere use the website.)
+- **Photos**: from a US or Canadian phone the learner can text a photo to the number; from the website they tap **Send a photo**. Claude reads the lines from the photo, the checker checks them, and Kopallo talks them through on the call. (MMS only works between US and Canadian phones, so learners elsewhere use the website.) One deployment can answer a US and a South African number at once; `PHOTO_TEXT_NUMBERS` says which numbers offer texted photos, and the tutor never offers a route the call doesn't have.
 - **Call state** (the conversation so far) lives in one DynamoDB item per call and is deleted when the call ends.
 
 ## Safety and privacy
@@ -50,6 +50,7 @@ Caller ──phone or browser──▶ Twilio ──POST /voice──▶ Lambda 
 | `src/tutor/claude.ts` | Bedrock client (uses the Lambda's IAM role, no keys) |
 | `src/store/` | DynamoDB call state with turn locking |
 | `src/http/` | `/voice`, `/sms`, `/connect-action`, `/token`, `/photo` |
+| `src/twilio/photoWay.ts` | Which photo route a call has (text, website or none) and the greeting for it |
 | `src/jobs/photo.ts` | Reads a photo and has Kopallo talk it through |
 | `src/shared/verify/` | Step checker, copied from the main Kopallo app (`src/lib/verify/`) |
 | `web/KopalloCallButton.tsx` | **Call Kopallo** button for the website (Twilio Voice JS SDK) |

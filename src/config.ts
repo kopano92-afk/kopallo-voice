@@ -32,6 +32,12 @@ export interface Config {
   maxCallsPerCallerPerDay: number;
   maxWebCallsPerDay: number;
   maxPhotosPerCall: number;
+  /**
+   * Numbers (E.164, like +15551234567) whose callers can text photos.
+   * null means every number can, which is right for US and Canadian numbers.
+   * List only the US number when a South African number shares the Lambda.
+   */
+  photoTextNumbers: string[] | null;
   /** Browser calling (Twilio Voice JS SDK). All four must be set to turn it on. */
   twilioApiKeySid: string | null;
   twilioApiKeySecret: string | null;
@@ -61,6 +67,16 @@ function int(name: string, fallback: number, min: number, max: number): number {
     throw new Error(`${name} must be a whole number from ${min} to ${max}`);
   }
   return n;
+}
+
+function numberList(name: string): string[] | null {
+  const raw = optional(name);
+  if (raw === null) return null;
+  const list = raw.split(",").map((n) => n.trim()).filter(Boolean);
+  for (const n of list) {
+    if (!/^\+[1-9][0-9]{6,14}$/.test(n)) throw new Error(`${name} must be phone numbers like +15551234567, separated by commas`);
+  }
+  return list;
 }
 
 function oneOf<T extends string>(name: string, allowed: readonly T[], fallback: T): T {
@@ -103,6 +119,7 @@ export function loadConfig(): Config {
     maxCallsPerCallerPerDay: int("MAX_CALLS_PER_CALLER_PER_DAY", 10, 1, 500),
     maxWebCallsPerDay: int("MAX_WEB_CALLS_PER_DAY", 50, 0, 5000),
     maxPhotosPerCall: int("MAX_PHOTOS_PER_CALL", 5, 0, 50),
+    photoTextNumbers: numberList("PHOTO_TEXT_NUMBERS"),
     twilioApiKeySid: optional("TWILIO_API_KEY_SID"),
     twilioApiKeySecret: optional("TWILIO_API_KEY_SECRET"),
     twimlAppSid: optional("TWIML_APP_SID"),

@@ -1,5 +1,6 @@
 import type { AppContext } from "../context";
 import { callerKey, dayKey, endOfDayPlus } from "../callerKey";
+import { photoWayFor, welcomeFor } from "../twilio/photoWay";
 import { conversationRelayTwiml, sayAndHangUp } from "../twilio/twiml";
 import { forbidden, formParams, verifyTwilioWebhook, xml, type HttpEvent, type HttpResult } from "./common";
 
@@ -29,5 +30,9 @@ export async function handleVoice(ctx: AppContext, event: HttpEvent): Promise<Ht
     if (!ok) return xml(sayAndHangUp(DAILY_LIMIT_MESSAGE));
   }
   ctx.turn.log("call_started", { callSid: params.CallSid ?? null, web: from.startsWith("client:") });
-  return xml(conversationRelayTwiml(cfg));
+  // The same Lambda serves every number pointed at it (for example a US and a
+  // South African one). Only the greeting changes, to name a photo route this
+  // call really has.
+  const way = photoWayFor(cfg, from, params.To ?? "");
+  return xml(conversationRelayTwiml(cfg, { welcomeGreeting: welcomeFor(way) }));
 }

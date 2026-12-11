@@ -29,11 +29,12 @@ export class MemoryStore implements CallStore {
       lockAt: 0,
     });
   }
-  async setupCall(connectionId: string, callSid: string, callerKey: string) {
+  async setupCall(connectionId: string, callSid: string, callerKey: string, firstNote: string) {
     const c = this.calls.get(connectionId);
     if (!c) throw Object.assign(new Error("no call"), { name: "ConditionalCheckFailedException" });
     c.callSid = callSid;
     c.callerKey = callerKey;
+    c.carry = firstNote;
   }
   async getCall(connectionId: string) {
     const c = this.calls.get(connectionId);

@@ -9,6 +9,7 @@ import { handleWs } from "../src/ws/handler";
 import { runJob } from "../src/jobs/photo";
 import { callerKey } from "../src/callerKey";
 import { escapeXml } from "../src/twilio/twiml";
+import { photoNoteFor } from "../src/twilio/photoWay";
 import { ACCOUNT_SID, AUTH_TOKEN, makeContext, scriptedStream, spoken, testConfig } from "./fakes";
 
 const BASE = "https://abc123.lambda-url.us-east-1.on.aws";
@@ -51,6 +52,45 @@ describe("POST /voice", () => {
     expect((await handleVoice(t.ctx, ev())).body).toContain(escapeXml(DAILY_LIMIT_MESSAGE));
     // The counter key holds a hash, never the number.
     expect([...t.store.counts.keys()].join()).not.toContain("27820000000");
+  });
+});
+
+describe("two numbers on one Lambda", () => {
+  const US = "+15550001111";
+  const ZA = "+27100000000";
+  const cfg = () => testConfig({ photoTextNumbers: [US] });
+
+  it("offers texted photos only on the number listed in PHOTO_TEXT_NUMBERS", async () => {
+    const t = makeContext({ cfg: cfg() });
+    const us = await handleVoice(t.ctx, twilioPost("/voice", { AccountSid: ACCOUNT_SID, From: "+27820000001", To: US }));
+    expect(us.body).toContain(escapeXml("text a photo of your working to this number"));
+    const za = await handleVoice(t.ctx, twilioPost("/voice", { AccountSid: ACCOUNT_SID, From: "+27820000002", To: ZA }));
+    expect(za.body).toContain("<ConversationRelay");
+    expect(za.body).not.toContain("photo");
+    const web = await handleVoice(t.ctx, twilioPost("/voice", { AccountSid: ACCOUNT_SID, From: "client:web-0123456789abcdef", To: "" }));
+    expect(web.body).toContain(escapeXml("add a photo of your working on the page"));
+  });
+
+  it("tells the tutor at setup which photo route the call has", async () => {
+    const t = makeContext({ cfg: cfg() });
+    await t.store.createCall("c1", Date.now());
+    await t.store.createCall("c2", Date.now());
+    const setup = (connectionId: string, to: string, callSid: string) =>
+      handleWs(t.ctx, {
+        requestContext: { routeKey: "$default", connectionId },
+        headers: {},
+        body: JSON.stringify({ type: "setup", sessionId: "VX" + callSid, accountSid: ACCOUNT_SID, callSid, from: "+2782000000" + callSid.slice(-1), to }),
+      } as any);
+    await setup("c1", ZA, "CA1");
+    await setup("c2", US, "CA2");
+    expect((await t.store.getCall("c1"))!.carry).toBe(photoNoteFor("none"));
+    expect((await t.store.getCall("c2"))!.carry).toBe(photoNoteFor("text"));
+  });
+
+  it("offers no photo route when photos are turned off", async () => {
+    const t = makeContext({ cfg: testConfig({ maxPhotosPerCall: 0 }) });
+    const res = await handleVoice(t.ctx, twilioPost("/voice", { AccountSid: ACCOUNT_SID, From: "+15550002222", To: US }));
+    expect(res.body).not.toContain("photo");
   });
 });
 

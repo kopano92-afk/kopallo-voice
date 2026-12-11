@@ -30,7 +30,8 @@ export type AcquireResult =
  */
 export interface CallStore {
   createCall(connectionId: string, now: number): Promise<void>;
-  setupCall(connectionId: string, callSid: string, callerKey: string): Promise<void>;
+  /** Records who is calling and sets a note for the first turn (how photos can be sent). */
+  setupCall(connectionId: string, callSid: string, callerKey: string, firstNote: string): Promise<void>;
   getCall(connectionId: string): Promise<CallState | null>;
   /** Adds text for the next turn and makes `turnId` the one that should answer. */
   enqueue(connectionId: string, text: string, turnId: string): Promise<boolean>;

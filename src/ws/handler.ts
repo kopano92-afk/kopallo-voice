@@ -3,6 +3,7 @@ import { callerKey } from "../callerKey";
 import { parseIncoming } from "../twilio/messages";
 import { header, validTwilioSignature } from "../twilio/signature";
 import { runTurn } from "../tutor/turn";
+import { photoNoteFor, photoWayFor } from "../twilio/photoWay";
 
 /** The parts of an API Gateway WebSocket event this handler reads. */
 export interface WsEvent {
@@ -57,7 +58,8 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
       }
       const key = callerKey(cfg.callerHashSecret, message.from || message.callSid);
       try {
-        await store.setupCall(connectionId, message.callSid, key);
+        const way = photoWayFor(cfg, message.from, message.to);
+        await store.setupCall(connectionId, message.callSid, key, photoNoteFor(way));
       } catch (err) {
         ctx.turn.log("ws_setup_failed", { connectionId, error: err instanceof Error ? err.name : "unknown" });
         return { statusCode: 200 };

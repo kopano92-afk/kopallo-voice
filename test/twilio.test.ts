@@ -98,3 +98,28 @@ describe("ConversationRelay messages", () => {
     expect(JSON.parse(end.handoffData)).toEqual({ reason: "time-limit" });
   });
 });
+
+describe("PHOTO_TEXT_NUMBERS", () => {
+  it("reads a comma list of E.164 numbers and rejects anything else", async () => {
+    const { loadConfig } = await import("../src/config");
+    const env = {
+      PUBLIC_BASE_URL: "https://abc.lambda-url.us-east-1.on.aws",
+      WS_URL: "wss://ws.execute-api.us-east-1.amazonaws.com/prod",
+      TWILIO_ACCOUNT_SID: "AC" + "0".repeat(32),
+      TWILIO_AUTH_TOKEN: "t",
+      TABLE_NAME: "kopallo-voice",
+      CALLER_HASH_SECRET: "s".repeat(32),
+    };
+    const saved = { ...process.env };
+    try {
+      Object.assign(process.env, env, { PHOTO_TEXT_NUMBERS: " +15550001111 , +15550002222 " });
+      expect(loadConfig().photoTextNumbers).toEqual(["+15550001111", "+15550002222"]);
+      delete process.env.PHOTO_TEXT_NUMBERS;
+      expect(loadConfig().photoTextNumbers).toBeNull();
+      process.env.PHOTO_TEXT_NUMBERS = "555-0001";
+      expect(() => loadConfig()).toThrow(/PHOTO_TEXT_NUMBERS/);
+    } finally {
+      process.env = saved;
+    }
+  });
+});

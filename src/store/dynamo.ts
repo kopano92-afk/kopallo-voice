@@ -70,14 +70,14 @@ export class DynamoCallStore implements CallStore {
     );
   }
 
-  async setupCall(connectionId: string, callSid: string, callerKey: string): Promise<void> {
+  async setupCall(connectionId: string, callSid: string, callerKey: string, firstNote: string): Promise<void> {
     await this.db.send(
       new UpdateCommand({
         TableName: this.table,
         Key: this.callKey(connectionId),
-        UpdateExpression: "SET callSid = :c, callerKey = :k",
+        UpdateExpression: "SET callSid = :c, callerKey = :k, carry = :n",
         ConditionExpression: "attribute_exists(pk)",
-        ExpressionAttributeValues: { ":c": callSid, ":k": callerKey },
+        ExpressionAttributeValues: { ":c": callSid, ":k": callerKey, ":n": firstNote.slice(0, 4000) },
       }),
     );
   }

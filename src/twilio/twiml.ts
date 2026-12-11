@@ -1,4 +1,5 @@
 import type { Config } from "../config";
+import { welcomeFor } from "./photoWay";
 
 export function escapeXml(text: string): string {
   return text
@@ -13,9 +14,8 @@ export function twimlDocument(body: string): string {
   return `<?xml version="1.0" encoding="UTF-8"?><Response>${body}</Response>`;
 }
 
-export const WELCOME =
-  "Hi, I'm Kopallo, your maths homework buddy. Read me a question and your working, line by line, and I'll check each step with you. " +
-  "You can also text a photo of your working to this number while we talk.";
+/** The greeting for a call that can text photos. Use welcomeFor() for other calls. */
+export const WELCOME = welcomeFor("text");
 
 /** Words that help speech recognition hear maths the way learners say it. */
 export const HINTS = [
@@ -40,6 +40,8 @@ export const HINTS = [
 ];
 
 export interface RelayOptions {
+  /** What the caller hears first. Defaults to WELCOME. */
+  welcomeGreeting?: string;
   /** Values passed to the WebSocket in the setup message's customParameters. */
   parameters?: Record<string, string>;
 }
@@ -52,7 +54,7 @@ export interface RelayOptions {
 export function conversationRelayTwiml(cfg: Config, opts: RelayOptions = {}): string {
   const attrs: Record<string, string> = {
     url: cfg.wsUrl,
-    welcomeGreeting: WELCOME,
+    welcomeGreeting: opts.welcomeGreeting ?? WELCOME,
     welcomeGreetingInterruptible: "any",
     language: cfg.language,
     interruptible: "any",

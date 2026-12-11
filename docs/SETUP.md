@@ -129,6 +129,18 @@ Optional ones, with their defaults, are in `.env.example`. **Save**.
 
 Call the number. You should hear "Hi, I'm Kopallo, your maths homework buddy...". If not, see **Troubleshooting**.
 
+### 8b. A South African number as well (optional)
+
+One Lambda answers both numbers; only the greeting changes. South African numbers can't take MMS photos, so the tutor offers photos only on numbers you list.
+
+1. Twilio Console → **Phone Numbers** → **Regulatory Compliance** → **Bundles** → **Create a Regulatory Bundle**. Country **South Africa**, number type **Local**, end user **Individual**.
+2. Upload what Twilio's South Africa page asks for: a government ID with your photo, full name and ID number, and a proof of address (municipal bill, phone statement, retailer account, TV licence or vehicle licence) inside the area of the number's prefix. A PO Box isn't accepted. Submitting the bundle is yours to do; Twilio reviews it before you can buy.
+3. Once approved: **Buy a number**, Country **South Africa**, **Local**, tick **Voice**. It costs money each month.
+4. Point its **A call comes in** at `PUBLIC_BASE_URL/voice`, **HTTP POST**, the same as the US number. Leave messaging off.
+5. Lambda → **Configuration** → **Environment variables** → add `PHOTO_TEXT_NUMBERS` = your US number in `+1...` form. Callers on any other number (the South African one) hear no photo offer, and the tutor knows not to suggest one. Website callers are always offered the page's photo upload.
+
+Use the US number in the Devpost submission: judges can ring it from the US for the price of a local call.
+
 ### 9. Browser calling (the Call Kopallo button)
 
 Optional, but it lets judges and learners outside the US call free from a browser and send photos.
@@ -159,7 +171,7 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | `ws_refused` with `bad_signature`, Twilio error 64102 | `WS_URL` differs from the URL in the TwiML, or has a trailing `/`. |
 | Greeting plays, then silence | Look for `turn_model_error`: Bedrock access, the IAM policy, or the region. |
 | `unhandled_error` with `Missing required environment variable` | Add that variable in step 7. |
-| Photos are ignored | The texting phone isn't US or Canadian, or `MAX_PHOTOS_PER_CALL` was reached. |
+| Photos are ignored | The texting phone isn't US or Canadian, the number isn't in `PHOTO_TEXT_NUMBERS`, or `MAX_PHOTOS_PER_CALL` was reached. |
 | Tool errors mentioning `eager_input_streaming` | Set `EAGER_TOOL_STREAMING` to `false`. |
 
 ## Adding the physics checker
@@ -168,7 +180,8 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 
 ## What it costs (rough)
 
-- Twilio: ConversationRelay plus voice minutes, about R1.50 per call minute; a US number about R21 a month.
+- Twilio numbers: US local $1.15 a month; South African local $1.50 a month.
+- Twilio per call minute: ConversationRelay $0.07, plus $0.0085 on the US number, $0.0107 on the South African number, or $0.004 from the website button.
 - AWS: Lambda, API Gateway and DynamoDB are cents for a hackathon's worth of calls; Claude Haiku 5.5 is a fraction of a cent per reply.
 
 Set a billing alarm in both consoles before sharing the number.

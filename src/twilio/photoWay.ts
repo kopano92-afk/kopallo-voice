@@ -1,0 +1,40 @@
+import type { Config } from "../config";
+
+/**
+ * How a caller can send a photo of their working on this call.
+ * - "text": they rang a number that takes MMS (a US or Canadian number).
+ * - "web":  they called from the website button, which has a photo upload.
+ * - "none": they rang a number that can't take photos, such as a South African one.
+ */
+export type PhotoWay = "text" | "web" | "none";
+
+export function photoWayFor(cfg: Config, from: string, to: string): PhotoWay {
+  if (cfg.maxPhotosPerCall === 0) return "none";
+  if (from.startsWith("client:")) return "web";
+  if (cfg.photoTextNumbers === null) return "text";
+  return cfg.photoTextNumbers.includes(to.trim()) ? "text" : "none";
+}
+
+const GREETING_START =
+  "Hi, I'm Kopallo, your maths homework buddy. Read me a question and your working, line by line, and I'll check each step with you.";
+
+const GREETING_PHOTO: Record<PhotoWay, string> = {
+  text: " You can also text a photo of your working to this number while we talk.",
+  web: " You can also add a photo of your working on the page while we talk.",
+  none: "",
+};
+
+export function welcomeFor(way: PhotoWay): string {
+  return GREETING_START + GREETING_PHOTO[way];
+}
+
+const NOTES: Record<PhotoWay, string> = {
+  text: "(Kopallo note, not said by the learner: on this call the learner can text a photo of their working to the number they called.)",
+  web: "(Kopallo note, not said by the learner: the learner is calling from the Kopallo website and can add a photo of their working on the page.)",
+  none: "(Kopallo note, not said by the learner: photos can't be sent on this call, so the learner reads their working aloud.)",
+};
+
+/** The note the tutor gets with the learner's first words, so it never offers a photo route that this call lacks. */
+export function photoNoteFor(way: PhotoWay): string {
+  return NOTES[way];
+}
