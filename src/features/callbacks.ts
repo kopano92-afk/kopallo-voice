@@ -6,7 +6,7 @@ import type { CallStore } from "../store/types";
 import { hourIn } from "./localTime";
 import { callbacksOn, reachable, timeZoneFor } from "./reach";
 
-/** What Kopallo needs from outside AWS Lambda and DynamoDB: the scheduler and Twilio. */
+/** What Kopallo needs from outside AWS Lambda and DynamoDB: the scheduler, Twilio and email. */
 export interface Ports {
   /** Starts `job` once, at `at`, through EventBridge Scheduler. */
   createSchedule(name: string, at: Date, job: Job): Promise<void>;
@@ -15,6 +15,8 @@ export interface Ports {
   /** Rings `to` from our number `from`. Returns Twilio's call SID. */
   placeCall(to: string, from: string): Promise<string>;
   sendSms(to: string, from: string, body: string): Promise<void>;
+  /** Sends a plain-text email through Amazon SES. */
+  sendEmail(to: string, from: string, subject: string, body: string): Promise<void>;
 }
 
 export interface CallbackDeps {

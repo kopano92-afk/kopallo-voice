@@ -21,6 +21,8 @@ export interface CallState {
   learnerSealed: string | null;
   /** The recap the learner agreed to get by SMS when the call ends. */
   recap: string | null;
+  /** The learner's time zone (IANA name), for dates in the study log. Null before setup. */
+  zone: string | null;
 }
 
 /** What the WebSocket setup message tells us about a call. */
@@ -31,6 +33,7 @@ export interface CallSetup {
   firstNote: string;
   line: string | null;
   learnerSealed: string | null;
+  zone: string;
 }
 
 /** A small stored record outside a call (a booked callback, notes for next time). */
@@ -78,6 +81,17 @@ export interface CallStore {
   /** Deletes and returns a record, so only one caller ever gets it. */
   takeRecord(key: string, nowSeconds: number): Promise<RecordData | null>;
   deleteRecord(key: string): Promise<void>;
+  /** Stores a record only if no record has that key yet; false if one does. */
+  createRecord(key: string, data: RecordData, expiresAt: number): Promise<boolean>;
+  /** Live records whose key starts with `prefix`, at most `limit` of them, in no set order. */
+  listRecords(prefix: string, nowSeconds: number, limit: number): Promise<{ key: string; data: RecordData }[]>;
+
+  /**
+   * Adds one to a counter kept on the live call itself (so it is deleted with
+   * the call and never outlives it) and says whether it is still within `limit`.
+   * `name` is lower-case letters only.
+   */
+  countOnCall(connectionId: string, name: string, limit: number): Promise<boolean>;
 }
 
 /** A turn's lock is treated as abandoned after this long (a crashed run). */

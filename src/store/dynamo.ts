@@ -1,6 +1,6 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, ScanCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { MessageParam } from "@anthropic-ai/sdk/resources/messages";
 import { LOCK_STALE_MS, type AcquireResult, type CallSetup, type CallState, type CallStore, type RecordData } from "./types";
 
@@ -9,6 +9,10 @@ import { LOCK_STALE_MS, type AcquireResult, type CallSetup, type CallState, type
  *   call#<connectionId>    live call state (deleted when the call ends)
  *   caller#<callerKey>     which live call a caller is on, for photos sent by text
  *   count#<name>#<day>     counters for daily limits
+ *   rec#<key>              small records that expire on their own:
+ *     rec#callback#<id>, rec#cbnext#<kind>#<callerKey>   booked callbacks
+ *     rec#memory#<callerKey>                             study log and notes, with the learner's yes
+ *     rec#report#<reference>                             anonymous reports: no caller key, number or call ID
  */
 
 /** DynamoDB items stop at 400 KB; we end the call politely well before that. */
@@ -75,14 +79,16 @@ export class DynamoCallStore implements CallStore {
       new UpdateCommand({
         TableName: this.table,
         Key: this.callKey(connectionId),
-        UpdateExpression: "SET callSid = :c, callerKey = :k, carry = :n, line = :l, learnerSealed = :s",
+        UpdateExpression: "SET callSid = :c, callerKey = :k, carry = :n, line = :l, learnerSealed = :s, #z = :z",
         ConditionExpression: "attribute_exists(pk)",
+        ExpressionAttributeNames: { "#z": "zone" },
         ExpressionAttributeValues: {
           ":c": setup.callSid,
           ":k": setup.callerKey,
-          ":n": setup.firstNote.slice(0, 4000),
+          ":n": setup.firstNote.slice(0, 8000),
           ":l": setup.line ?? "",
           ":s": setup.learnerSealed ?? "",
+          ":z": setup.zone,
         },
       }),
     );
@@ -292,6 +298,66 @@ export class DynamoCallStore implements CallStore {
   async deleteRecord(key: string): Promise<void> {
     await this.db.send(new DeleteCommand({ TableName: this.table, Key: { pk: `rec#${key}` } }));
   }
+
+  async createRecord(key: string, data: RecordData, expiresAt: number): Promise<boolean> {
+    try {
+      await this.db.send(
+        new PutCommand({
+          TableName: this.table,
+          Item: { pk: `rec#${key}`, data, expiresAt },
+          ConditionExpression: "attribute_not_exists(pk)",
+        }),
+      );
+      return true;
+    } catch (err) {
+      if (isConditionFailure(err)) return false;
+      throw err;
+    }
+  }
+
+  async listRecords(prefix: string, nowSeconds: number, limit: number): Promise<{ key: string; data: RecordData }[]> {
+    const out: { key: string; data: RecordData }[] = [];
+    let start: Record<string, unknown> | undefined;
+    // A scan reads the whole table; the table is small (live calls and short-lived records).
+    for (let page = 0; page < 20 && out.length < limit; page++) {
+      const res = await this.db.send(
+        new ScanCommand({
+          TableName: this.table,
+          FilterExpression: "begins_with(pk, :p) AND expiresAt > :now",
+          ExpressionAttributeValues: { ":p": `rec#${prefix}`, ":now": nowSeconds },
+          ExclusiveStartKey: start,
+        }),
+      );
+      for (const item of res.Items ?? []) {
+        const data = liveRecord(item, nowSeconds);
+        if (data && typeof item.pk === "string") out.push({ key: item.pk.slice(4), data });
+        if (out.length >= limit) break;
+      }
+      start = res.LastEvaluatedKey;
+      if (!start) break;
+    }
+    return out;
+  }
+
+  async countOnCall(connectionId: string, name: string, limit: number): Promise<boolean> {
+    if (!/^[a-z]{1,20}$/.test(name)) throw new Error("Counter names are lower-case letters");
+    try {
+      await this.db.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: this.callKey(connectionId),
+          UpdateExpression: "ADD #f :one",
+          ConditionExpression: "attribute_exists(pk) AND (attribute_not_exists(#f) OR #f < :limit)",
+          ExpressionAttributeNames: { "#f": `use_${name}` },
+          ExpressionAttributeValues: { ":one": 1, ":limit": limit },
+        }),
+      );
+      return true;
+    } catch (err) {
+      if (isConditionFailure(err)) return false;
+      throw err;
+    }
+  }
 }
 
 /** DynamoDB's TTL deletes late, so an expired record is treated as gone. */
@@ -317,5 +383,6 @@ function toState(connectionId: string, item: Record<string, unknown>): CallState
     line: nonEmpty(item.line),
     learnerSealed: nonEmpty(item.learnerSealed),
     recap: nonEmpty(item.recap),
+    zone: nonEmpty(item.zone),
   };
 }

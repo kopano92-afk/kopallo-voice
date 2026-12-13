@@ -6,7 +6,7 @@ import { runTurn } from "../tutor/turn";
 import { photoWayFor } from "../twilio/photoWay";
 import { seal, unseal } from "../crypto/seal";
 import { firstNote } from "../features/firstNote";
-import { callbacksOn, reachable } from "../features/reach";
+import { callbacksOn, reachable, timeZoneFor } from "../features/reach";
 import { dayKey, endOfDayPlus } from "../callerKey";
 
 /** The parts of an API Gateway WebSocket event this handler reads. */
@@ -87,6 +87,7 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
           firstNote: note,
           line,
           learnerSealed: keepNumber ? seal(cfg.callerHashSecret, learner) : null,
+          zone: timeZoneFor(cfg, learner),
         });
       } catch (err) {
         ctx.turn.log("ws_setup_failed", { connectionId, error: err instanceof Error ? err.name : "unknown" });

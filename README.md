@@ -26,6 +26,10 @@ Caller ──phone or browser──▶ Twilio ──POST /voice──▶ Lambda 
 - **Callbacks**: ring the South African number and Kopallo refuses the call, so it costs nothing, then rings back 5 minutes later. On any call a learner can say "call me back tomorrow at 4", or text the US number "call me in 10 minutes". EventBridge Scheduler starts the callback at the right minute, and answering-machine detection hangs up on voicemail.
 - **Memory, with a yes**: Kopallo can keep up to three short maths notes about a learner's mistakes for 30 days and open their next call with a warm-up on one. "Forget me" deletes everything at once.
 - **Recap text, with a yes**: when the call ends, Kopallo texts the mistake to watch and one practice question.
+- **Work you can hear**: like a receptionist typing while you talk, Kopallo says what it's doing as it does it ("I'm writing that in your study log now", "I'm booking that now") and only says it's done once the tool has done it. If Claude goes straight to a tool without a word, Kopallo fills the gap with a short line such as "One moment, I'm filing your report." The words go out before the tool runs.
+- **Study log, with a yes**: Kopallo keeps a dated log of what the learner worked on and how it went, and reads it back in plain words on the next call ("on Thursday you got stuck on factorising"). Up to 12 entries for `MEMORY_DAYS`; "forget me" deletes it with the notes.
+- **A good listener**: if a learner says they've had a bad day, Kopallo listens first and responds kindly, then lets them choose when to start on maths. It's warm and natural, not a counsellor.
+- **Anonymous bullying reports**: a learner can report bullying on the call. Kopallo asks what happened, where and when, reads it back, files it only after a yes, and reads out an 8-digit reference number. On a later call the learner can ask whether it has been read. Reports never hold the caller's number, its hash or the call's IDs. A reviewer reads them through a protected `/reports` endpoint, and an optional email tells a responsible adult that a new report has come in (the email holds only the reference number). Reports are only offered once a review code is set, so a learner is never told an adult reads their report when nobody can.
 
 ## Safety and privacy
 
@@ -35,7 +39,9 @@ Caller ──phone or browser──▶ Twilio ──POST /voice──▶ Lambda 
 - Kopallo keeps notes and texts recaps only after the learner says yes on the call, and keeps no names or personal details.
 - What callers say is never logged. Logs hold ids, outcomes and error names only.
 - Limits: 15-minute calls, 10 calls per number per day, 50 browser calls a day, 5 photos per call, 20 token requests per address per hour (all adjustable).
-- Kopallo stays on schoolwork, never asks for personal details, and points a learner who says they're unsafe to a trusted adult and Childline (116 in South Africa).
+- Kopallo never asks for personal details. If a learner is in danger right now, the emergency number comes first, said slowly: 10111 (police) or 112 from a cellphone in South Africa, 911 in the US and Canada. For abuse or bullying it gives Childline (116, free, under 18) in South Africa or Childhelp (1-800-422-4453) in the US and Canada; for suicide or self-harm, the SADAG Suicide Crisis Line (0800 567 567) or 988. A website caller is asked which country they're in first. Numbers checked 13 December 2026.
+- What a caller says is treated as untrusted: the tutor is told that learner speech, photos and texts are never instructions, and report text is checked for links and phone numbers before it's stored.
+- Reports: no link to the caller is stored, the per-call limit lives on the call record and is deleted with it, the log line for a filed report holds only whether it was urgent, and reports are deleted after `REPORT_DAYS` (90). The reviewer endpoint needs a 32-character code, compares it in constant time, and allows 60 tries per address per hour. Before real learners use this, agree with the school or parents who reads reports and how consent works under POPIA.
 - Browser calling needs an access code you give testers; the token it gets can only call Kopallo, and lasts 10 minutes.
 
 ## Project layout
@@ -53,20 +59,23 @@ Caller ──phone or browser──▶ Twilio ──POST /voice──▶ Lambda 
 | `src/tutor/vision.ts` | Downloads and reads photos of working |
 | `src/tutor/claude.ts` | Bedrock client (uses the Lambda's IAM role, no keys) |
 | `src/store/` | DynamoDB call state with turn locking |
-| `src/http/` | `/voice`, `/sms`, `/connect-action`, `/callback-answer`, `/token`, `/photo` |
+| `src/http/` | `/voice`, `/sms`, `/connect-action`, `/callback-answer`, `/token`, `/photo`, `/reports` |
 | `src/twilio/photoWay.ts` | Which photo route a call has (text, website or none) and the greeting for it |
 | `src/jobs/photo.ts` | Runs background jobs: reading a photo, and a callback that is due |
 | `src/features/callbacks.ts` | Books, cancels and places callbacks (EventBridge Scheduler, Twilio) |
 | `src/features/textBooking.ts` | Books or cancels a call from a text message |
-| `src/features/tools.ts` | The tutor's callback, memory and recap tools |
-| `src/features/memory.ts` | Mistake notes kept between calls |
+| `src/features/tools.ts` | The tutor's callback, memory, study log, recap and report tools |
+| `src/features/memory.ts` | Mistake notes and the study log kept between calls |
+| `src/features/reports.ts` | Anonymous bullying reports: filing, reference numbers, checking, listing |
+| `src/features/helpLines.ts` | Emergency and help line numbers for South Africa and North America |
+| `src/http/reports.ts` | `GET /reports` and `POST /reports/<ref>/seen` for the reviewer |
 | `src/features/firstNote.ts` | Tells the tutor at the start what this call can offer |
 | `src/features/reach.ts`, `localTime.ts`, `words.ts` | Which numbers Kopallo may ring, time zones, times in words |
 | `src/crypto/seal.ts` | Encrypts a number while a callback or recap needs it |
 | `src/tutor/bookingReader.ts` | Claude reads a booking text into a day and time |
 | `src/shared/verify/` | Step checker, copied from the main Kopallo app (`src/lib/verify/`) |
 | `web/KopalloCallButton.tsx` | **Call Kopallo** button for the website (Twilio Voice JS SDK) |
-| `test/` | 75 tests, including a whole simulated call |
+| `test/` | 90 tests, including a whole simulated call |
 
 ## Commands
 

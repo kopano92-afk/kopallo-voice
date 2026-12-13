@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
 import type { Config } from "../config";
 import { header, validTwilioSignature } from "../twilio/signature";
@@ -49,4 +50,11 @@ export function forbidden(): HttpResult {
 
 export function notFound(): HttpResult {
   return { statusCode: 404, headers: { "content-type": "text/plain" }, body: "Not found" };
+}
+
+/** Compares a secret the caller sent with ours in constant time. */
+export function sameSecret(given: string, expected: string): boolean {
+  const a = createHash("sha256").update(given).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
 }

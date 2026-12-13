@@ -80,6 +80,18 @@ export interface Config {
   recapFrom: string | null;
   recapCountries: string[];
   maxRecapsPerCallerPerDay: number;
+
+  /** Days an anonymous bullying report is kept. 0 turns reports off. */
+  reportDays: number;
+  /** Who reads the reports, in words Kopallo can say, like "your school's safety team". */
+  reportReceiver: string;
+  /** Code for the reviewer endpoint (/reports). Null turns that endpoint off. */
+  reportReviewCode: string | null;
+  /** Email address told about each new report (no details, only its number). Null sends no email. */
+  reportNotifyEmail: string | null;
+  /** Verified Amazon SES sender for that email. */
+  reportFromEmail: string | null;
+  maxReportsPerDay: number;
 }
 
 function required(name: string): string {
@@ -153,6 +165,19 @@ function sender(name: string): string | null {
   throw new Error(`${name} must be a phone number like +15551234567 or a sender name of up to 11 letters and digits`);
 }
 
+function email(name: string): string | null {
+  const v = optional(name);
+  if (v === null) return null;
+  if (!/^[^\s@<>",;]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,}$/.test(v)) throw new Error(`${name} must be one email address`);
+  return v;
+}
+
+function plainWords(name: string, fallback: string, max: number): string {
+  const v = optional(name) ?? fallback;
+  if (v.length > max || !/^[A-Za-z0-9 '.,-]+$/.test(v)) throw new Error(`${name} must be plain words of up to ${max} characters`);
+  return v;
+}
+
 function oneOf<T extends string>(name: string, allowed: readonly T[], fallback: T): T {
   const raw = optional(name);
   if (raw === null) return fallback;
@@ -185,6 +210,11 @@ export function loadConfig(): Config {
     if (!callbackTargetArn?.startsWith("arn:aws:lambda:")) throw new Error("CALLBACK_TARGET_ARN must be set to this function's ARN when CALLBACK_LINES is set");
   }
   const [callbackFirstHour, callbackLastHour] = hours("CALLBACK_HOURS", "7-20");
+  const reportReviewCode = optional("REPORT_REVIEW_CODE");
+  if (reportReviewCode !== null && reportReviewCode.length < 32) throw new Error("REPORT_REVIEW_CODE must be at least 32 characters");
+  const reportNotifyEmail = email("REPORT_NOTIFY_EMAIL");
+  const reportFromEmail = email("REPORT_FROM_EMAIL");
+  if ((reportNotifyEmail === null) !== (reportFromEmail === null)) throw new Error("Set both REPORT_NOTIFY_EMAIL and REPORT_FROM_EMAIL, or neither");
 
   return {
     twilioAccountSid: accountSid,
@@ -231,6 +261,12 @@ export function loadConfig(): Config {
     recapFrom: sender("RECAP_FROM"),
     recapCountries: prefixList("RECAP_COUNTRIES", "+27,+1"),
     maxRecapsPerCallerPerDay: int("MAX_RECAPS_PER_CALLER_PER_DAY", 2, 1, 20),
+    reportDays: int("REPORT_DAYS", 90, 0, 365),
+    reportReceiver: plainWords("REPORT_RECEIVER", "an adult who looks after these reports", 80),
+    reportReviewCode,
+    reportNotifyEmail,
+    reportFromEmail,
+    maxReportsPerDay: int("MAX_REPORTS_PER_DAY", 100, 1, 10000),
   };
 }
 

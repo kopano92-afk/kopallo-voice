@@ -60,6 +60,12 @@ export function testConfig(over: Partial<Config> = {}): Config {
     recapFrom: null,
     recapCountries: ["+27", "+1"],
     maxRecapsPerCallerPerDay: 2,
+    reportDays: 90,
+    reportReceiver: "an adult who looks after these reports",
+    reportReviewCode: null,
+    reportNotifyEmail: null,
+    reportFromEmail: null,
+    maxReportsPerDay: 100,
     ...over,
   };
 }
@@ -103,6 +109,7 @@ export interface PortLog {
   deleted: string[];
   calls: { to: string; from: string }[];
   texts: { to: string; from: string; body: string }[];
+  emails: { to: string; from: string; subject: string; body: string }[];
 }
 
 export function makeContext(
@@ -116,7 +123,7 @@ export function makeContext(
   let ids = 0;
   const newId = () => `id-${++ids}`;
   const now = opts.now ?? (() => Date.now());
-  const portLog: PortLog = { schedules: new Map(), deleted: [], calls: [], texts: [] };
+  const portLog: PortLog = { schedules: new Map(), deleted: [], calls: [], texts: [], emails: [] };
   const ports: Ports = {
     async createSchedule(name, at, job) {
       portLog.schedules.set(name, { at, job });
@@ -131,6 +138,9 @@ export function makeContext(
     },
     async sendSms(to, from, body) {
       portLog.texts.push({ to, from, body });
+    },
+    async sendEmail(to, from, subject, body) {
+      portLog.emails.push({ to, from, subject, body });
     },
   };
   const log = (event: string, detail?: Record<string, unknown>) => logs.push({ event, detail });

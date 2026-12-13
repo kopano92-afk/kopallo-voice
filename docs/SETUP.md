@@ -159,14 +159,14 @@ Optional, but it lets judges and learners outside the US call free from a browse
 
 4. On the website: copy `web/KopalloCallButton.tsx` into the main Kopallo repo (for example `src/components/KopalloCallButton.tsx`), add `@twilio/voice-sdk` to its dependencies, put `<KopalloCallButton />` on the page you choose, and in **Amplify** → your app → **Hosting** → **Environment variables** set `NEXT_PUBLIC_KOPALLO_VOICE_TOKEN_URL` to `PUBLIC_BASE_URL/token`. Redeploy.
 
-### 10. Callbacks, booking by text, memory and recap texts (optional)
+### 10. Callbacks, booking by text, memory, the study log and recap texts (optional)
 
 These four features are off until you set them up. Each step that spends money or sends anything is yours to switch on.
 
 - **Missed-call callback**: a learner rings the South African number, Kopallo refuses the call (so it costs them no airtime) and rings them back 5 minutes later.
 - **Booked callback**: on any call the learner can say "call me back tomorrow at 4", and Kopallo rings them then. Between 07:00 and 20:00 their time, up to 14 days ahead.
 - **Booking by text**: a learner texts the US number "call me in 10 minutes" or "call me tomorrow at 4pm"; Kopallo texts back to confirm and rings them then. Texting "cancel my call" cancels it.
-- **Memory**: with the learner's yes, Kopallo keeps up to 3 short maths notes for 30 days and starts their next call with a warm-up on one. "Forget me" deletes them at once.
+- **Memory and the study log**: with the learner's yes, Kopallo keeps up to 3 short maths notes and a dated log of what they worked on, for 30 days, reads it back on their next call and starts with a warm-up. "Forget me" deletes it all at once.
 - **Recap text**: with the learner's yes, Kopallo texts the mistake to watch and one practice question when the call ends.
 
 Memory needs only `MEMORY_DAYS` (step 10e). Callbacks need steps 10a to 10e.
@@ -261,6 +261,76 @@ The other callback settings, with their defaults, are in `.env.example`.
 
 **Try it:** ring the South African number from a South African cellphone and hang up when it sounds busy; Kopallo should ring within about 5 minutes. On a US call, say "can you call me back in 20 minutes?". Text the US number "call me in 2 minutes".
 
+### 11. Anonymous bullying reports (optional)
+
+A learner can report bullying on a call. Kopallo takes what happened, where and when, files it after the learner says yes, and reads out an 8-digit reference number. Reports never hold the caller's number, its hash or the call's IDs, and are deleted after 90 days.
+
+Reports stay off until you set a review code, because a learner is told that someone reads them. **Who reads them is your decision.** The default set up here: reports sit in the same DynamoDB table, one person with the review code reads them, and an optional email tells that person a new one has arrived. The email holds only the reference number and whether it's urgent, never what the learner said. Before real learners use this, agree with the school or parents who reads reports and how consent works under POPIA; a short legal check is worth it.
+
+#### 11a. Let Kopallo list reports and send the email
+
+1. Lambda → **Configuration** → **Permissions** → **Role name** → open `kopallo-voice-access` → **Edit** → **JSON**.
+2. In the `CallState` statement, add `"dynamodb:Scan"` to the `Action` list, so it reads `["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Scan"]`.
+3. Only if you want the email: add this statement at the end of `"Statement": [ ... ]` (put a comma after the one before it), replacing `ACCOUNT_ID`:
+
+```json
+    {
+      "Sid": "ReportEmail",
+      "Effect": "Allow",
+      "Action": "ses:SendEmail",
+      "Resource": "arn:aws:ses:us-east-1:ACCOUNT_ID:identity/*"
+    }
+```
+
+4. **Next** → **Save changes**.
+
+#### 11b. Email addresses (only for the email)
+
+1. Open **Amazon SES** (same region, us-east-1) → **Configuration** → **Identities** → **Create identity**.
+2. **Identity type**: **Email address**. Enter the address the email should come **from**. Click **Create identity**, then open the link in the email AWS sends to it.
+3. Do the same for the address that should **receive** the notices. A new SES account is in the sandbox, where it can only send to addresses you've verified, so this step is needed until you ask AWS for production access (**Account dashboard** → **Request production access**, which is your call).
+
+#### 11c. Settings on the Lambda
+
+Lambda → **Configuration** → **Environment variables** → **Edit** → add:
+
+| Key | Value |
+|---|---|
+| `REPORT_REVIEW_CODE` | 40 or more random characters. This turns reports on. Keep it like a password: anyone with it can read every report. |
+| `REPORT_RECEIVER` | Who reads them, in plain words Kopallo says to the learner, e.g. `the school's safety officer`. Default: `an adult who looks after these reports`. Up to 80 characters, letters and simple punctuation only. |
+| `REPORT_NOTIFY_EMAIL` | (optional) The address that gets a notice for each new report |
+| `REPORT_FROM_EMAIL` | (optional, needed with the one above) The verified sender from 11b |
+| `REPORT_DAYS` | `90` by default; `0` turns reports off |
+| `MAX_REPORTS_PER_DAY` | `100` by default, across all callers |
+
+**Save**.
+
+#### 11d. Reading reports
+
+Send the review code in a header called `x-kopallo-review`. From a terminal (on Windows, type `curl.exe` instead of `curl`):
+
+```bash
+curl -H "x-kopallo-review: YOUR_REVIEW_CODE" https://YOUR_FUNCTION_URL/reports
+```
+
+You get JSON with the newest urgent, unread reports first. Each has `reference`, `what`, `where`, `when`, `urgent`, `via` (phone or website), `filedOn` and `seenOn`. Once you've read one, mark it read, so a learner who checks their reference number on a later call hears that it was read:
+
+```bash
+curl -X POST -H "x-kopallo-review: YOUR_REVIEW_CODE" https://YOUR_FUNCTION_URL/reports/12345678/seen
+```
+
+The endpoint allows 60 requests per address per hour and answers 404 while reports are off.
+
+**What's stored in the table** (all under `pk`, each with `expiresAt` so it deletes itself):
+
+| Key | Holds |
+|---|---|
+| `rec#report#<8 digits>` | One report: what, where, when, urgent, phone or website, the day filed, the day read |
+| `rec#memory#<caller hash>` | A learner's study log and notes, only after their yes |
+| Daily and hourly counters | Limits on reports per day and reviewer requests per hour |
+
+**Try it:** on a call, say "I had a bad day", then "I want to report bullying". Kopallo should listen first, ask what happened, where and when, read it back, ask before filing, and read out the reference number. Then run the first `curl` above.
+
 ---
 
 ## Troubleshooting
@@ -279,6 +349,10 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | `callback_placed`, but no ring | Twilio refused the call: check **Monitor** → **Logs** → **Calls** in Twilio, and the Geo permissions in 10c. |
 | `callback_machine` | Voicemail picked up, so Kopallo hung up. |
 | Text booking gets no reply on a US phone | The US number isn't registered for texting yet (10d). The call should still come. |
+| Kopallo says reports aren't available | `REPORT_REVIEW_CODE` isn't set, or `REPORT_DAYS` is `0` (11c). |
+| `/reports` answers 403, and `review_refused` in the logs | The header's code differs from `REPORT_REVIEW_CODE`. |
+| `/reports` fails with an `AccessDeniedException` about `dynamodb:Scan` | Add `dynamodb:Scan` to the policy (11a). |
+| `report_notify_failed` | The SES sender or receiver isn't verified, the account is still in the SES sandbox, or `ses:SendEmail` is missing (11a, 11b). The report is still saved. |
 
 ## Adding the physics checker
 
@@ -290,6 +364,6 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 - Twilio per call minute: ConversationRelay $0.07, plus $0.0085 on the US number, $0.0107 on the South African number, or $0.004 from the website button.
 - Callbacks are calls Kopallo pays for: about $0.05 a minute from the South African number to a South African cellphone, about $0.014 a minute from the US number to a US phone, plus ConversationRelay's $0.07. Answering-machine detection adds $0.0075 per callback.
 - Texts: a recap to a South African cellphone is about $0.14 per part (a recap is one or two parts). Texts to US phones are under a cent each plus carrier fees, after registration (10d).
-- AWS: Lambda, API Gateway, DynamoDB and EventBridge Scheduler are cents for a hackathon's worth of calls; Claude Haiku 5.5 is a fraction of a cent per reply.
+- AWS: Lambda, API Gateway, DynamoDB and EventBridge Scheduler are cents for a hackathon's worth of calls; Claude Haiku 5.5 is a fraction of a cent per reply. SES report emails are $0.10 per 1,000.
 
 Set a billing alarm in both consoles before sharing the number.

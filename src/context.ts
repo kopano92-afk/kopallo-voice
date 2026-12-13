@@ -1,5 +1,6 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { CreateScheduleCommand, DeleteScheduleCommand, SchedulerClient } from "@aws-sdk/client-scheduler";
+import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import twilio from "twilio";
 import type { Ports } from "./features/callbacks";
 import { makeToolRunner } from "./features/tools";
@@ -51,6 +52,7 @@ export function appContext(): AppContext {
   const store = new DynamoCallStore(cfg.table);
   const lambda = new LambdaClient({});
   const scheduler = new SchedulerClient({});
+  let ses: SESv2Client | null = null;
   let rest: ReturnType<typeof twilio> | null = null;
   const twilioRest = () => (rest ??= twilio(cfg.twilioAccountSid, cfg.twilioAuthToken, { timeout: 10_000 }));
   const newId = () => crypto.randomUUID();
@@ -95,6 +97,16 @@ export function appContext(): AppContext {
     },
     async sendSms(to, from, body) {
       await twilioRest().messages.create({ to, from, body });
+    },
+    async sendEmail(to, from, subject, body) {
+      ses ??= new SESv2Client({});
+      await ses.send(
+        new SendEmailCommand({
+          FromEmailAddress: from,
+          Destination: { ToAddresses: [to] },
+          Content: { Simple: { Subject: { Data: subject }, Body: { Text: { Data: body } } } },
+        }),
+      );
     },
   };
   cached = {

@@ -48,7 +48,7 @@ export type TurnOutcome = "answered" | "superseded" | "gone" | "busy" | "empty" 
 
 export const MAX_TOOL_ROUNDS = 4;
 export const MAX_TOKENS = 2048;
-const MAX_USER_TEXT = 8000;
+const MAX_USER_TEXT = 10_000;
 const MAX_CARRY_QUOTE = 1500;
 const BUSY_WAIT_MS = 100;
 const BUSY_WAIT_LIMIT_MS = 8000;
@@ -56,6 +56,29 @@ const WATCH_MS = 400;
 
 export const FALLBACK_REFUSAL = "Sorry, I can't help with that one. Let's get back to your maths.";
 export const FALLBACK_ERROR = "Sorry, I lost my train of thought there. Could you say that again?";
+
+/**
+ * Said while a tool runs when Claude didn't say what it was doing first, so
+ * the learner hears the work happen, like a receptionist saying "let me just
+ * book that" while they type, instead of silence.
+ */
+const WORKING_WORDS: Record<string, string> = {
+  check_working: "One moment, I'm checking your working.",
+  book_callback: "One moment, I'm booking that.",
+  cancel_callback: "One moment, I'm cancelling that.",
+  remember_for_next_time: "I'm writing that in your study log.",
+  add_to_study_log: "I'm adding that to your study log.",
+  read_study_log: "Let me pull up your study log.",
+  forget_me: "One moment, I'm deleting your notes.",
+  text_recap: "I'm setting up your recap text.",
+  file_report: "One moment, I'm filing your report.",
+  check_report: "Let me look that report up.",
+};
+
+export function workingPhrase(toolNames: string[]): string {
+  for (const n of toolNames) if (WORKING_WORDS[n]) return WORKING_WORDS[n];
+  return "One moment.";
+}
 
 /** Reasons sent in the end message; the Connect action says goodbye for each. */
 export const END_TIME_LIMIT = "time-limit";
@@ -233,10 +256,14 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
   try {
     for (let round = 0; ; round++) {
       const params = buildParams(settings, messages, round < MAX_TOOL_ROUNDS);
+      let roundSpoke = false;
       const message = await deps.stream(
         params,
         (delta) => {
-          for (const phrase of chunker.push(delta)) speak(phrase, false);
+          for (const phrase of chunker.push(delta)) {
+            speak(phrase, false);
+            roundSpoke = true;
+          }
         },
         controller.signal,
       );
@@ -254,6 +281,15 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
       }
       messages.push({ role: "assistant", content: message.content });
       if (message.stop_reason === "tool_use" && hasToolUse) {
+        // The words before a tool call ("I'm booking that now") go out before
+        // the tool runs, not after; with no words, a short line says what's happening.
+        const before = chunker.flush();
+        if (before) speak(/\s$/.test(before) ? before : `${before} `, false);
+        else if (!roundSpoke) {
+          speak(workingPhrase(message.content.flatMap((b) => (b.type === "tool_use" ? [b.name] : []))), false);
+        }
+        // Wait until those words have gone out, so the learner hears them first.
+        await chain;
         messages.push({ role: "user", content: await toolResults(deps, connectionId, state, message) });
         continue;
       }

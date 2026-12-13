@@ -201,7 +201,18 @@ describe("tutor tools", () => {
 
   it("lists every tool on every call, so the request never changes", () => {
     const names = buildParams(testConfig() as any, [{ role: "user", content: "hi" }], true).tools!.map((x) => (x as { name: string }).name);
-    expect(names).toEqual(["check_working", BOOK_TOOL, "cancel_callback", REMEMBER_TOOL, FORGET_TOOL, RECAP_TOOL]);
+    expect(names).toEqual([
+      "check_working",
+      BOOK_TOOL,
+      "cancel_callback",
+      REMEMBER_TOOL,
+      FORGET_TOOL,
+      RECAP_TOOL,
+      "add_to_study_log",
+      "read_study_log",
+      "file_report",
+      "check_report",
+    ]);
   });
 
   it("books, moves and cancels a callback the learner asked for", async () => {

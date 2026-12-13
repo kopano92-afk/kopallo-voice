@@ -1,19 +1,13 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import AccessToken from "twilio/lib/jwt/AccessToken";
 import type { AppContext } from "../context";
 import { callerKey } from "../callerKey";
 import { header } from "../twilio/signature";
-import { json, notFound, type HttpEvent, type HttpResult } from "./common";
+import { json, notFound, sameSecret, type HttpEvent, type HttpResult } from "./common";
 import { browserCallingOn, corsHeaders, preflight } from "./cors";
 
 export const TOKEN_TTL_SECONDS = 600;
 const TOKENS_PER_IP_PER_HOUR = 20;
-
-function sameSecret(given: string, expected: string): boolean {
-  const a = createHash("sha256").update(given).digest();
-  const b = createHash("sha256").update(expected).digest();
-  return timingSafeEqual(a, b);
-}
 
 /**
  * Gives the "Call Kopallo" button on the website a short-lived Twilio Voice

@@ -3,6 +3,7 @@ import { handleCallbackAnswer } from "./http/callbackAnswer";
 import { handleConnectAction } from "./http/connectAction";
 import { notFound, type HttpEvent, type HttpResult } from "./http/common";
 import { handlePhoto } from "./http/photo";
+import { handleReports } from "./http/reports";
 import { handleSms } from "./http/sms";
 import { handleToken } from "./http/token";
 import { handleVoice } from "./http/voice";
@@ -13,7 +14,7 @@ import { handleWs, type WsEvent, type WsResult } from "./ws/handler";
  * One Lambda function serves everything:
  *   - API Gateway WebSocket routes ($connect, $default, $disconnect)
  *   - Function URL paths: POST /voice, POST /sms, POST /connect-action,
- *     POST /callback-answer, /token, /photo
+ *     POST /callback-answer, /token, /photo, /reports (the reviewer's)
  *   - its own asynchronous jobs (reading a texted photo) and due callbacks
  *     started by EventBridge Scheduler
  */
@@ -43,6 +44,7 @@ async function routeHttp(event: HttpEvent): Promise<HttpResult> {
   const path = event.rawPath.replace(/\/+$/, "") || "/";
   if (path === "/token") return handleToken(appContext(), event);
   if (path === "/photo") return handlePhoto(appContext(), event);
+  if (path === "/reports" || path.startsWith("/reports/")) return handleReports(appContext(), event);
   if (method !== "POST") return notFound();
   switch (path) {
     case "/voice":
