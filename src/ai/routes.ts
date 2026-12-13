@@ -1,0 +1,65 @@
+/**
+ * Which AI answers, in order. A route is one provider and one model, like
+ * "groq:qwen/qwen3.8-27b". The tutor tries the routes in order and moves to
+ * the next one when a route is resting, over its daily cap, rate-limited,
+ * slow to start or failing. Free limits are per model on Groq, so listing
+ * several Groq models multiplies what the free tier gives.
+ */
+
+export type Provider = "groq" | "openrouter" | "bedrock";
+export const PROVIDERS: readonly Provider[] = ["groq", "openrouter", "bedrock"];
+
+export interface AiRoute {
+  provider: Provider;
+  model: string;
+}
+
+/** Groq's free models that take tools (checked 13 December 2026); qwen also reads images. */
+export const DEFAULT_GROQ_MODELS = ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"];
+export const DEFAULT_GROQ_VISION_MODEL = "qwen/qwen3.8-27b";
+/** OpenRouter's free router picks a free model that supports what the request needs. */
+export const DEFAULT_OPENROUTER_MODEL = "openrouter/free";
+
+export function routeName(r: AiRoute): string {
+  return `${r.provider}:${r.model}`;
+}
+
+const MODEL_PATTERN = /^[A-Za-z0-9._:/-]{1,120}$/;
+
+/**
+ * Reads "groq:qwen/qwen3.8-27b, openrouter:openrouter/free, bedrock". The
+ * model is everything after the first colon. "bedrock" alone uses the
+ * Claude model from CLAUDE_MODEL.
+ */
+export function parseRoutes(raw: string, name: string, claudeModel: string): AiRoute[] {
+  const out: AiRoute[] = [];
+  for (const part of raw.split(",").map((p) => p.trim()).filter(Boolean)) {
+    const i = part.indexOf(":");
+    const provider = (i < 0 ? part : part.slice(0, i)).toLowerCase();
+    const model = i < 0 ? "" : part.slice(i + 1).trim();
+    if (!(PROVIDERS as readonly string[]).includes(provider)) {
+      throw new Error(`${name}: unknown provider "${provider}". Use ${PROVIDERS.join(", ")}`);
+    }
+    const route: AiRoute = { provider: provider as Provider, model: model || (provider === "bedrock" ? claudeModel : "") };
+    if (!MODEL_PATTERN.test(route.model)) throw new Error(`${name}: give a model after "${provider}:"`);
+    if (!out.some((r) => routeName(r) === routeName(route))) out.push(route);
+  }
+  if (out.length === 0) throw new Error(`${name} lists no routes`);
+  return out;
+}
+
+/** Routes used when AI_ROUTES isn't set: every free route that has a key, else Bedrock. */
+export function defaultRoutes(keys: { groq: boolean; openrouter: boolean }, claudeModel: string): AiRoute[] {
+  const out: AiRoute[] = [];
+  if (keys.groq) for (const model of DEFAULT_GROQ_MODELS) out.push({ provider: "groq", model });
+  if (keys.openrouter) out.push({ provider: "openrouter", model: DEFAULT_OPENROUTER_MODEL });
+  return out.length > 0 ? out : [{ provider: "bedrock", model: claudeModel }];
+}
+
+/** Routes for reading photos when AI_VISION_ROUTES isn't set. */
+export function defaultVisionRoutes(keys: { groq: boolean; openrouter: boolean }, claudeModel: string): AiRoute[] {
+  const out: AiRoute[] = [];
+  if (keys.groq) out.push({ provider: "groq", model: DEFAULT_GROQ_VISION_MODEL });
+  if (keys.openrouter) out.push({ provider: "openrouter", model: DEFAULT_OPENROUTER_MODEL });
+  return out.length > 0 ? out : [{ provider: "bedrock", model: claudeModel }];
+}

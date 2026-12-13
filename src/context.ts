@@ -8,7 +8,9 @@ import { readBookingText, type BookingRequest } from "./tutor/bookingReader";
 import { callbackEndpoint, config, type Config } from "./config";
 import { DynamoCallStore } from "./store/dynamo";
 import type { CallStore } from "./store/types";
-import { bedrock, bedrockStream } from "./tutor/claude";
+import { AiChain } from "./ai/chain";
+import { groqProvider, openRouterProvider } from "./ai/openaiCompat";
+import { bedrockBackend } from "./tutor/claude";
 import type { TurnDeps } from "./tutor/turn";
 import type { ImageType, PhotoReading } from "./tutor/vision";
 import { fetchTwilioMedia, readPhoto } from "./tutor/vision";
@@ -56,6 +58,22 @@ export function appContext(): AppContext {
   let rest: ReturnType<typeof twilio> | null = null;
   const twilioRest = () => (rest ??= twilio(cfg.twilioAccountSid, cfg.twilioAuthToken, { timeout: 10_000 }));
   const newId = () => crypto.randomUUID();
+  const ai = new AiChain({
+    store,
+    log,
+    now: () => Date.now(),
+    fetchFn: (input, init) => fetch(input, init),
+    compat: {
+      ...(cfg.groqApiKey ? { groq: groqProvider(cfg.groqApiKey) } : {}),
+      ...(cfg.openrouterApiKey ? { openrouter: openRouterProvider(cfg.openrouterApiKey, cfg.openrouterAllowTraining) } : {}),
+    },
+    // Bedrock is only reached when a route names it, so its client is made lazily.
+    bedrock: [...cfg.aiRoutes, ...cfg.aiVisionRoutes].some((r) => r.provider === "bedrock") ? bedrockBackend() : null,
+    dailyCaps: { groq: cfg.groqDailyCap, openrouter: cfg.openrouterDailyCap, bedrock: cfg.bedrockDailyCap },
+    firstByteMs: cfg.aiFirstTokenMs,
+    historyMessages: cfg.aiHistoryMessages,
+  });
+  const askJson = (job: Parameters<AiChain["json"]>[1]) => ai.json(cfg.aiVisionRoutes, job);
   const ports: Ports = {
     async createSchedule(name, at, job) {
       if (!cfg.callbackTargetArn || !cfg.schedulerRoleArn) throw new Error("Callbacks are not set up");
@@ -115,7 +133,7 @@ export function appContext(): AppContext {
     turn: {
       store,
       send: makeSender(callbackEndpoint(cfg.wsUrl)),
-      stream: bedrockStream(),
+      stream: ai.stream(cfg.aiRoutes),
       settings: {
         model: cfg.model,
         effort: cfg.effort,
@@ -140,12 +158,12 @@ export function appContext(): AppContext {
     },
     async readTwilioPhoto(mediaUrl) {
       const image = await fetchTwilioMedia(mediaUrl, cfg.twilioAccountSid, cfg.twilioAuthToken);
-      return readPhoto(bedrock(), cfg.model, image);
+      return readPhoto(askJson, image);
     },
     async readImage(image) {
-      return readPhoto(bedrock(), cfg.model, image);
+      return readPhoto(askJson, image);
     },
-    readBookingText: (text, now) => readBookingText(bedrock(), cfg.model, text, now),
+    readBookingText: (text, now) => readBookingText(askJson, text, now),
     ports,
     newId,
   };

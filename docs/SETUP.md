@@ -1,6 +1,6 @@
 # Setting up Kopallo Voice
 
-Everything here is done by clicking in the AWS and Twilio consoles. Use one AWS region for all of it: **US East (N. Virginia) us-east-1**, picked in the top-right corner of the AWS console. The Claude model ID used here (`us.anthropic.claude-haiku-5-5`) is a US inference profile, so the Lambda must run in a US region.
+Everything here is done by clicking in the AWS, Twilio and AI provider consoles. Use one AWS region for all of it: **US East (N. Virginia) us-east-1**, picked in the top-right corner of the AWS console. (If you later add the optional Bedrock route, its Claude model ID `us.anthropic.claude-haiku-5-5` is a US inference profile, which is another reason to stay in a US region.)
 
 You need `kopallo-voice-lambda.zip`, the bundled Lambda. Either use a ready-built copy, or build it with Node.js 22 or later:
 
@@ -60,15 +60,6 @@ Keep a notes file open: you'll copy a few values (URLs, IDs) from one step into 
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "Claude",
-      "Effect": "Allow",
-      "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
-      "Resource": [
-        "arn:aws:bedrock:us-east-1:ACCOUNT_ID:inference-profile/us.anthropic.claude-haiku-5-5",
-        "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-5-5*"
-      ]
-    },
-    {
       "Sid": "CallState",
       "Effect": "Allow",
       "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"],
@@ -92,11 +83,60 @@ Keep a notes file open: you'll copy a few values (URLs, IDs) from one step into 
 
 3. **Next** → **Policy name**: `kopallo-voice-access` → **Create policy**.
 
-### 6. Claude on Bedrock
+The same `CallState` permissions also keep the AI routes' daily counts and rest times, so nothing more is needed for the free providers.
 
-Your Kopallo app already calls Claude on Bedrock, so this account probably has model access. To check: **Amazon Bedrock** → **Model catalog** → **Claude Haiku 5.5**. If it asks for use-case details or to accept terms, that form is yours to fill in.
+### 6. The AI that answers (free keys)
 
-If the first call fails with an access error about the AWS Marketplace, Bedrock needs a one-time subscription to the model: open the model in the catalog and try it once in the **Playground**, which starts it.
+Kopallo needs at least one of these. Groq alone is enough for a demo; OpenRouter adds a backup. Creating each account, and accepting its terms, is yours to do. All of them need the account holder to be 18 or older.
+
+#### 6a. Groq (main, free)
+
+1. Open **console.groq.com** and sign in (Google or email). No card is needed for the free tier.
+2. Left menu → **API Keys** → **Create API Key** → name it `kopallo-voice` → **Submit**. Copy the key (starts `gsk_`). It's shown once; keep it in your notes file, never in the repo.
+3. Optional but good for children's calls: open **Settings** → **Data Controls** and turn on **Zero Data Retention** if your account offers it, so Groq keeps no copy of requests.
+4. To see your free limits: left menu → **Settings** → **Limits**. On 13 December 2026 the free tier was about 30 requests a minute, 1,000 a day and 8,000 tokens a minute for each of `qwen/qwen3.8-27b`, `openai/gpt-oss-120b` and `openai/gpt-oss-20b`. If a model has gone, pick another one from that page that supports tools, and set `AI_ROUTES` (6d).
+
+#### 6b. OpenRouter (backup, optional)
+
+1. Open **openrouter.ai** and sign in.
+2. Top-right menu → **Keys** → **Create Key** → name `kopallo-voice`, and set **Credit limit** to `0` so the key can only use free models → **Create**. Copy the key (starts `sk-or-`).
+3. Top-right menu → **Settings** → **Privacy**. Leave training and logging off for both paid and free models. Kopallo also asks every request to skip hosts that keep data; with that on, fewer free models qualify and some requests fall through to the next route.
+4. Free models allow about 20 requests a minute and 50 a day while you've bought less than $10 of credit, which is why `OPENROUTER_DAILY_CAP` is 45. Buying credit is your decision and isn't needed for the demo.
+
+#### 6c. Why not Google Gemini?
+
+The Gemini API's terms (checked 13 December 2026) say it may not be used in an app that is directed at, or likely to be used by, people under 18, and that applies to paid use too. Kopallo is for school learners, so Gemini isn't one of the routes.
+
+#### 6d. Settings on the Lambda
+
+Lambda → `kopallo-voice` → **Configuration** → **Environment variables** → **Edit** → **Add environment variable**:
+
+| Key | Value |
+|---|---|
+| `GROQ_API_KEY` | The Groq key from 6a |
+| `OPENROUTER_API_KEY` | The OpenRouter key from 6b (optional) |
+
+With just these keys Kopallo uses every free route that has a key, in the order in the README. To choose the order yourself, add `AI_ROUTES`, for example `groq:qwen/qwen3.8-27b,groq:openai/gpt-oss-120b,openrouter:openrouter/free`. Photos and booking texts use `AI_VISION_ROUTES` (default `groq:qwen/qwen3.8-27b`, then OpenRouter). **Save**.
+
+Free tiers may keep prompts or use them to improve models (Groq's terms say it doesn't train on them; some free OpenRouter hosts do). That's acceptable for the judges' demo with adult testers. Before real learners call, move to a paid plan with a written data agreement that fits POPIA and COPPA.
+
+#### 6e. Claude on Bedrock (optional last route)
+
+Only if Bedrock works on your account (model access granted and quotas above 0). Add this to the inline policy from step 5, inside `"Statement": [ ... ]`:
+
+```json
+    {
+      "Sid": "Claude",
+      "Effect": "Allow",
+      "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+      "Resource": [
+        "arn:aws:bedrock:us-east-1:ACCOUNT_ID:inference-profile/us.anthropic.claude-haiku-5-5",
+        "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-5-5*"
+      ]
+    },
+```
+
+Then end `AI_ROUTES` with `,bedrock` (and `AI_VISION_ROUTES` too, if you want Claude to read photos when Groq can't). Bedrock is billed per use on your AWS account; `BEDROCK_DAILY_CAP` limits requests a day.
 
 ---
 
@@ -341,7 +381,14 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 |---|---|
 | Call says "an application error has occurred" | `/voice` returned 403: wrong `TWILIO_AUTH_TOKEN`, or the webhook URL in Twilio differs from `PUBLIC_BASE_URL/voice` (check for a trailing `/`). |
 | `ws_refused` with `bad_signature`, Twilio error 64102 | `WS_URL` differs from the URL in the TwiML, or has a trailing `/`. |
-| Greeting plays, then silence | Look for `turn_model_error`: Bedrock access, the IAM policy, or the region. |
+| Greeting plays, then silence, or "sorry" every time | Look for `ai_all_failed` and the `ai_route_failed` lines just before it. |
+| `ai_route_failed` with `kind` `auth` (and `ai_auth_failed`) | The key is wrong or was deleted: create a new one (6a, 6b). That route rests 10 minutes. |
+| `ai_route_failed` with `kind` `rate` | A free limit was reached; Kopallo moved to the next route. Many in a row means you need another route or a paid plan. |
+| `ai_route_failed` with `kind` `no-model` on OpenRouter | No free model met the privacy and tool requirements just then. Groq answers instead. |
+| `ai_route_failed` with `kind` `bad-request` | The model refused the request's shape (often a tool schema). Try another model in `AI_ROUTES`. |
+| `ai_route_capped` | That route's daily cap was reached (`GROQ_DAILY_CAP`, `OPENROUTER_DAILY_CAP`). |
+| `turn_model_error` with `AiStreamBroken` | The reply broke after Kopallo had started speaking; the caller heard a short sorry and can say it again. |
+| `unhandled_error` saying a route `needs GROQ_API_KEY` | `AI_ROUTES` names a provider whose key isn't set (6d). |
 | `unhandled_error` with `Missing required environment variable` | Add that variable in step 7. |
 | Photos are ignored | The texting phone isn't US or Canadian, the number isn't in `PHOTO_TEXT_NUMBERS`, or `MAX_PHOTOS_PER_CALL` was reached. |
 | Tool errors mentioning `eager_input_streaming` | Set `EAGER_TOOL_STREAMING` to `false`. |
@@ -364,6 +411,7 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 - Twilio per call minute: ConversationRelay $0.07, plus $0.0085 on the US number, $0.0107 on the South African number, or $0.004 from the website button.
 - Callbacks are calls Kopallo pays for: about $0.05 a minute from the South African number to a South African cellphone, about $0.014 a minute from the US number to a US phone, plus ConversationRelay's $0.07. Answering-machine detection adds $0.0075 per callback.
 - Texts: a recap to a South African cellphone is about $0.14 per part (a recap is one or two parts). Texts to US phones are under a cent each plus carrier fees, after registration (10d).
-- AWS: Lambda, API Gateway, DynamoDB and EventBridge Scheduler are cents for a hackathon's worth of calls; Claude Haiku 5.5 is a fraction of a cent per reply. SES report emails are $0.10 per 1,000.
+- AWS: Lambda, API Gateway, DynamoDB and EventBridge Scheduler are cents for a hackathon's worth of calls. SES report emails are $0.10 per 1,000.
+- AI: Groq's and OpenRouter's free tiers cost nothing (an OpenRouter key with a credit limit of 0 can't spend). The optional Bedrock route is billed per use.
 
 Set a billing alarm in both consoles before sharing the number.

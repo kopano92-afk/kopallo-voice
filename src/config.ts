@@ -1,3 +1,5 @@
+import { defaultRoutes, defaultVisionRoutes, parseRoutes, routeName, type AiRoute } from "./ai/routes";
+
 /**
  * Reads every setting from environment variables, once, and fails loudly
  * when a required one is missing. No secret is ever written in code.
@@ -16,8 +18,26 @@ export interface Config {
   table: string;
   /** Secret used to turn phone numbers into keys, so no number is stored in clear. */
   callerHashSecret: string;
-  /** Bedrock inference profile ID for Claude. */
+  /** Bedrock inference profile ID for Claude, used only by a "bedrock" route. */
   model: string;
+  /** Which AI answers the call, in order (provider and model). */
+  aiRoutes: AiRoute[];
+  /** Which AI reads photos and booking texts, in order. */
+  aiVisionRoutes: AiRoute[];
+  /** Groq API key (free tier). Null leaves Groq out. */
+  groqApiKey: string | null;
+  /** OpenRouter API key. Null leaves OpenRouter out. */
+  openrouterApiKey: string | null;
+  /** Lets OpenRouter send requests to model hosts that may keep or train on them. Off by default. */
+  openrouterAllowTraining: boolean;
+  /** Requests a day per route, so free limits fail over cleanly. 0 means no cap. */
+  groqDailyCap: number;
+  openrouterDailyCap: number;
+  bedrockDailyCap: number;
+  /** Move on to the next route when one sends nothing for this long. */
+  aiFirstTokenMs: number;
+  /** Recent messages of a long call sent to Groq and OpenRouter (the call's first note always goes). */
+  aiHistoryMessages: number;
   effort: "low" | "medium" | "high";
   thinking: "adaptive" | "disabled";
   eagerToolStreaming: boolean;
@@ -178,6 +198,13 @@ function plainWords(name: string, fallback: string, max: number): string {
   return v;
 }
 
+function apiKey(name: string): string | null {
+  const v = optional(name);
+  if (v === null) return null;
+  if (!/^[A-Za-z0-9_\-.]{20,300}$/.test(v)) throw new Error(`${name} does not look like an API key`);
+  return v;
+}
+
 function oneOf<T extends string>(name: string, allowed: readonly T[], fallback: T): T {
   const raw = optional(name);
   if (raw === null) return fallback;
@@ -216,6 +243,19 @@ export function loadConfig(): Config {
   const reportFromEmail = email("REPORT_FROM_EMAIL");
   if ((reportNotifyEmail === null) !== (reportFromEmail === null)) throw new Error("Set both REPORT_NOTIFY_EMAIL and REPORT_FROM_EMAIL, or neither");
 
+  const model = optional("CLAUDE_MODEL") ?? "us.anthropic.claude-haiku-5-5";
+  const groqApiKey = apiKey("GROQ_API_KEY");
+  const openrouterApiKey = apiKey("OPENROUTER_API_KEY");
+  const keys = { groq: groqApiKey !== null, openrouter: openrouterApiKey !== null };
+  const routesRaw = optional("AI_ROUTES");
+  const visionRaw = optional("AI_VISION_ROUTES");
+  const aiRoutes = routesRaw ? parseRoutes(routesRaw, "AI_ROUTES", model) : defaultRoutes(keys, model);
+  const aiVisionRoutes = visionRaw ? parseRoutes(visionRaw, "AI_VISION_ROUTES", model) : defaultVisionRoutes(keys, model);
+  for (const r of [...aiRoutes, ...aiVisionRoutes]) {
+    if (r.provider === "groq" && !keys.groq) throw new Error(`${routeName(r)} needs GROQ_API_KEY`);
+    if (r.provider === "openrouter" && !keys.openrouter) throw new Error(`${routeName(r)} needs OPENROUTER_API_KEY`);
+  }
+
   return {
     twilioAccountSid: accountSid,
     twilioAuthToken: required("TWILIO_AUTH_TOKEN"),
@@ -223,7 +263,17 @@ export function loadConfig(): Config {
     wsUrl,
     table: required("TABLE_NAME"),
     callerHashSecret: hashSecret,
-    model: optional("CLAUDE_MODEL") ?? "us.anthropic.claude-haiku-5-5",
+    model,
+    aiRoutes,
+    aiVisionRoutes,
+    groqApiKey,
+    openrouterApiKey,
+    openrouterAllowTraining: (optional("OPENROUTER_ALLOW_TRAINING") ?? "false") === "true",
+    groqDailyCap: int("GROQ_DAILY_CAP", 900, 0, 1_000_000),
+    openrouterDailyCap: int("OPENROUTER_DAILY_CAP", 45, 0, 1_000_000),
+    bedrockDailyCap: int("BEDROCK_DAILY_CAP", 0, 0, 1_000_000),
+    aiFirstTokenMs: int("AI_FIRST_TOKEN_MS", 7000, 1000, 30000),
+    aiHistoryMessages: int("AI_HISTORY_MESSAGES", 24, 4, 200),
     effort: oneOf("CLAUDE_EFFORT", ["low", "medium", "high"] as const, "low"),
     thinking: oneOf("CLAUDE_THINKING", ["adaptive", "disabled"] as const, "adaptive"),
     eagerToolStreaming: (optional("EAGER_TOOL_STREAMING") ?? "true") === "true",
