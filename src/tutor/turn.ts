@@ -10,6 +10,7 @@ import { HistoryTooLargeError } from "../store/dynamo";
 import { endSession, textToken } from "../twilio/messages";
 import { CHECK_TOOL_NAME, SYSTEM_PROMPT, checkTool, readToolLines, runCheck } from "./prompt";
 import { SpeechChunker } from "./speech";
+import { cueNote, earlierLearnerLines, readCues } from "./cues";
 import { FEATURE_TOOLS, FEATURE_TOOL_NAMES, type ToolRunner } from "../features/tools";
 
 /**
@@ -28,6 +29,14 @@ export interface TurnSettings {
   thinking: "adaptive" | "disabled";
   eagerToolStreaming: boolean;
   maxCallSeconds: number;
+  /** Read how the learner may feel from their words and give the tutor a hint. */
+  moodCues: boolean;
+}
+
+/** A hint added to one message of the request only (never to the stored history). */
+export interface RequestCue {
+  index: number;
+  text: string;
 }
 
 export interface TurnDeps {
@@ -103,10 +112,27 @@ export function buildUserText(state: Pick<CallState, "carry" | "heardNote" | "pe
 }
 
 export function buildParams(
-  settings: TurnSettings,
-  messages: MessageParam[],
+  settings: Omit<TurnSettings, "moodCues">,
+  stored: MessageParam[],
   allowTools: boolean,
+  cue: RequestCue | null = null,
 ): MessageCreateParamsNonStreaming {
+  // A mood hint goes on a copy of this turn's learner message, in every tool
+  // round of the turn, and is never saved with the call.
+  const messages =
+    cue && stored[cue.index]?.role === "user"
+      ? stored.map((m, i) =>
+          i === cue.index
+            ? ({
+                role: "user",
+                content: [
+                  { type: "text" as const, text: cue.text },
+                  ...(typeof m.content === "string" ? [{ type: "text" as const, text: m.content }] : m.content),
+                ],
+              } as MessageParam)
+            : m,
+        )
+      : stored;
   // The cache breakpoint goes on a copy of the newest message only, so the
   // stored history never changes and stays valid for preserved thinking.
   const last = messages[messages.length - 1];
@@ -212,6 +238,12 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
   }
 
   const messages: MessageParam[] = [...state.history, { role: "user", content: [{ type: "text", text: userText }] }];
+  let cue: RequestCue | null = null;
+  if (settings.moodCues) {
+    const before = earlierLearnerLines(state.history);
+    const note = cueNote(readCues(state.pending.join(" "), before), before);
+    if (note) cue = { index: state.history.length, text: note };
+  }
   const controller = new AbortController();
   const chunker = new SpeechChunker();
   let superseded = false;
@@ -255,7 +287,7 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
   let outcome: "answered" | "refused" | "error" = "answered";
   try {
     for (let round = 0; ; round++) {
-      const params = buildParams(settings, messages, round < MAX_TOOL_ROUNDS);
+      const params = buildParams(settings, messages, round < MAX_TOOL_ROUNDS, cue);
       let roundSpoke = false;
       const message = await deps.stream(
         params,

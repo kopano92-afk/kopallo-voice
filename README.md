@@ -47,6 +47,22 @@ Free limits fit a judges' demo, not a school: Groq's free tier allows about 30 r
 
 **Children's data.** Groq's terms say it doesn't train on prompts or answers. Some free OpenRouter models are hosted by companies that log prompts or train on them; Kopallo turns that off unless `OPENROUTER_ALLOW_TRAINING=true`. All three providers require the account holder to be 18 or older and leave it to you to make an app used by children lawful. For the judges' demo with adult testers this is fine. Before real learners call, use a paid plan with a written data agreement that fits POPIA (South Africa) and COPPA (US).
 
+## Reading the room
+
+Kopallo listens for how the learner seems, not only for the maths. Each time the learner speaks, it checks their words for signs such as:
+
+- **Frustration** ("I don't get it", "I give up", "ugh"): Kopallo slows down, tries a smaller step or a different way, and says that finding it hard is normal. If it keeps coming up, it offers a short break.
+- **Feeling unwell** ("sorry, cough", "I've got a headache"): it offers a pause or some water, and gives no medical advice.
+- **A bad day, worry or tiredness**: it says one kind line and asks whether they'd like to talk for a minute or carry on.
+- **Shouting or a scream in the transcript** ("aaah", "nooo", "stop it"): it asks once, kindly, whether everything is okay.
+- **Danger or self-harm**: it gently asks whether they're safe right now, and gives the emergency number or crisis line first if they're not.
+- **Very short answers, three in a row**: it checks in and makes the next step easier.
+- **"Oh, I get it now"**: it gives warm, specific praise and moves on.
+
+Each sign becomes a short hint for that one reply. The hint is fixed wording: none of the learner's words are copied into it, so it can't carry instructions. It tells the tutor the hint may be wrong, to ask rather than assume, and never to name a feeling as a fact or say a system noticed it. The hint is never saved: it isn't in the call history, DynamoDB, the study log, notes, recaps, reports or logs. It costs no extra AI request, so it doesn't slow the reply or use up free-tier limits. Set `MOOD_CUES` to `false` to turn it off.
+
+**Why Kopallo can't hear coughs or screams directly.** ConversationRelay hands Kopallo text, not sound, so a cough reaches it only if the speech-to-text writes something. Twilio can also copy the raw audio to a second connection (Media Streams), but that sends about 50 small audio packets a second. On this setup each packet would start a separate Lambda run with nothing kept between runs, so there's nowhere to collect a second of sound and run a sound classifier. Twilio's docs also don't say whether a Media Stream can run alongside ConversationRelay on the same call. Hearing sounds properly would need an always-on server (for example on EC2 or Fargate) running a free sound model such as YAMNet, which costs money each month and is a bigger setup. It's a possible later step.
+
 ## Safety and privacy
 
 - Every Twilio webhook and the WebSocket handshake must carry a valid Twilio signature, so nobody else can drive the tutor or run up the bill.
@@ -71,6 +87,7 @@ Free limits fit a judges' demo, not a school: Groq's free tier allows about 30 r
 | `src/ws/send.ts` | Sends text back to the call through API Gateway |
 | `src/tutor/turn.ts` | One tutor turn: locking, streaming, tool calls, interruptions, saving |
 | `src/tutor/prompt.ts` | Tutor instructions and the `check_working` tool |
+| `src/tutor/cues.ts` | Reads hints of how the learner may feel from their words, for this turn only |
 | `src/tutor/speech.ts` | Splits streamed text into speakable phrases |
 | `src/tutor/vision.ts` | Downloads and reads photos of working |
 | `src/ai/routes.ts` | Reads `AI_ROUTES`: which provider and model answers, in order |
@@ -94,7 +111,7 @@ Free limits fit a judges' demo, not a school: Groq's free tier allows about 30 r
 | `src/tutor/bookingReader.ts` | Reads a booking text into a day and time |
 | `src/shared/verify/` | Step checker, copied from the main Kopallo app (`src/lib/verify/`) |
 | `web/KopalloCallButton.tsx` | **Call Kopallo** button for the website (Twilio Voice JS SDK) |
-| `test/` | 115 tests, including a whole simulated call and a turn on a fake Groq |
+| `test/` | 126 tests, including a whole simulated call and a turn on a fake Groq |
 
 ## Commands
 

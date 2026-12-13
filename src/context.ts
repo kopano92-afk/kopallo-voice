@@ -140,6 +140,7 @@ export function appContext(): AppContext {
         thinking: cfg.thinking,
         eagerToolStreaming: cfg.eagerToolStreaming,
         maxCallSeconds: cfg.maxCallSeconds,
+        moodCues: cfg.moodCues,
       },
       now: () => Date.now(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),

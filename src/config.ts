@@ -93,6 +93,9 @@ export interface Config {
   machineDetection: boolean;
   maxTextRepliesPerCallerPerDay: number;
 
+  /** Gives the tutor a hint when the learner's words suggest how they feel (never stored). */
+  moodCues: boolean;
+
   /** Days a learner's mistake notes are kept, with their yes. 0 turns memory off. */
   memoryDays: number;
 
@@ -308,6 +311,7 @@ export function loadConfig(): Config {
     machineDetection: (optional("CALLBACK_MACHINE_DETECTION") ?? "true") === "true",
     maxTextRepliesPerCallerPerDay: int("MAX_TEXT_REPLIES_PER_CALLER_PER_DAY", 5, 0, 50),
     memoryDays: int("MEMORY_DAYS", 30, 0, 365),
+    moodCues: (optional("MOOD_CUES") ?? "true") !== "false",
     recapFrom: sender("RECAP_FROM"),
     recapCountries: prefixList("RECAP_COUNTRIES", "+27,+1"),
     maxRecapsPerCallerPerDay: int("MAX_RECAPS_PER_CALLER_PER_DAY", 2, 1, 20),

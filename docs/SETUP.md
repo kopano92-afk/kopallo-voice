@@ -159,6 +159,8 @@ Lambda → `kopallo-voice` → **Configuration** → **Environment variables** �
 
 Optional ones, with their defaults, are in `.env.example`. **Save**.
 
+Kopallo reads hints of how the learner seems from their words (README, "Reading the room"). It's on by default and stores nothing. To turn it off, add `MOOD_CUES` with the value `false`.
+
 ### 8. Phone number
 
 1. Twilio Console → **Phone Numbers** → **Manage** → **Buy a number**. Country **United States**, tick **Voice**, **SMS** and **MMS**. Buying costs money each month, so it's your call when.
@@ -400,6 +402,7 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | `/reports` answers 403, and `review_refused` in the logs | The header's code differs from `REPORT_REVIEW_CODE`. |
 | `/reports` fails with an `AccessDeniedException` about `dynamodb:Scan` | Add `dynamodb:Scan` to the policy (11a). |
 | `report_notify_failed` | The SES sender or receiver isn't verified, the account is still in the SES sandbox, or `ses:SendEmail` is missing (11a, 11b). The report is still saved. |
+| Kopallo asks "is everything okay?" too often | The learner's words matched a hint (README, "Reading the room"). Set `MOOD_CUES` to `false` to stop the hints. |
 
 ## Adding the physics checker
 
