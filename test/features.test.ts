@@ -204,6 +204,7 @@ describe("tutor tools", () => {
     expect(names).toEqual([
       "check_working",
       BOOK_TOOL,
+      "switch_language",
       "cancel_callback",
       REMEMBER_TOOL,
       FORGET_TOOL,

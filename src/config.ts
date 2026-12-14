@@ -1,3 +1,4 @@
+import { SWITCHABLE_LANGUAGES } from "./features/languages";
 import { defaultRoutes, defaultVisionRoutes, parseRoutes, routeName, type AiRoute } from "./ai/routes";
 
 /**
@@ -47,6 +48,15 @@ export interface Config {
   voice: string | null;
   transcriptionProvider: string | null;
   speechModel: string | null;
+  /**
+   * Languages the learner can switch to mid-call (BCP 47 codes from the list
+   * in src/features/languages.ts), besides `language`. Empty turns switching off.
+   */
+  extraLanguages: string[];
+  /** ElevenLabs voice for the extra languages, as "voiceId-model" (the model must speak them). */
+  languageVoice: string;
+  /** Seconds of silence before Kopallo checks in. 0 turns silence handling off. */
+  quietSeconds: number;
   /** Limits that keep the line safe and the bill small. */
   maxCallSeconds: number;
   maxCallsPerCallerPerDay: number;
@@ -201,6 +211,24 @@ function plainWords(name: string, fallback: string, max: number): string {
   return v;
 }
 
+function languageList(name: string, fallback: string): string[] {
+  const raw = (optional(name) ?? fallback).trim();
+  if (raw === "" || raw === "none") return [];
+  const codes = raw.split(",").map((c) => c.trim()).filter(Boolean);
+  for (const c of codes) {
+    if (!SWITCHABLE_LANGUAGES.some((l) => l.code === c)) {
+      throw new Error(`${name} can only list: ${SWITCHABLE_LANGUAGES.map((l) => l.code).join(", ")} (or none)`);
+    }
+  }
+  return [...new Set(codes)];
+}
+
+function elevenLabsVoice(name: string, fallback: string): string {
+  const v = optional(name) ?? fallback;
+  if (!/^[A-Za-z0-9]{10,40}(-[a-z0-9_.]{1,20}){0,2}$/.test(v)) throw new Error(`${name} must look like an ElevenLabs voice, for example ${fallback}`);
+  return v;
+}
+
 function apiKey(name: string): string | null {
   const v = optional(name);
   if (v === null) return null;
@@ -285,6 +313,9 @@ export function loadConfig(): Config {
     voice: optional("TTS_VOICE"),
     transcriptionProvider: optional("TRANSCRIPTION_PROVIDER"),
     speechModel: optional("SPEECH_MODEL"),
+    extraLanguages: languageList("EXTRA_LANGUAGES", "af-ZA,zu-ZA,tn-ZA"),
+    languageVoice: elevenLabsVoice("LANGUAGE_VOICE", "ygiXC2Oa1BiHksD3WkJZ-v4"),
+    quietSeconds: int("QUIET_SECONDS", 20, 0, 60),
     maxCallSeconds: int("MAX_CALL_SECONDS", 900, 60, 3600),
     maxCallsPerCallerPerDay: int("MAX_CALLS_PER_CALLER_PER_DAY", 10, 1, 500),
     maxWebCallsPerDay: int("MAX_WEB_CALLS_PER_DAY", 50, 0, 5000),

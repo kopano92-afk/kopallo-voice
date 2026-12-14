@@ -384,5 +384,6 @@ function toState(connectionId: string, item: Record<string, unknown>): CallState
     learnerSealed: nonEmpty(item.learnerSealed),
     recap: nonEmpty(item.recap),
     zone: nonEmpty(item.zone),
+    activeTurn: typeof item.activeTurn === "string" ? item.activeTurn : "",
   };
 }

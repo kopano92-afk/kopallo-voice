@@ -26,6 +26,8 @@ export interface CallbackDeps {
   now(): number;
   newId(): string;
   log(event: string, detail?: Record<string, unknown>): void;
+  /** Sends one WebSocket frame on a live call (for switching language). Resolves false when the call has gone. */
+  send?(connectionId: string, data: string): Promise<boolean>;
 }
 
 /** "missed": rung back a few minutes after a missed call. "booked": a day and time the learner chose. */
@@ -114,8 +116,19 @@ export async function bookCallback(
   return { ok: true, dueAt: req.dueAt, zone, existing: false };
 }
 
+/** What the learner wanted to pick up on a booked study-buddy call (a short maths note). */
+export const topicKey = (callerKey: string) => `cbtopic#${callerKey}`;
+
+/** A stored study-buddy topic, if it belongs to a call due about now (within 30 minutes). */
+export function plannedTopic(data: Record<string, unknown> | null, now: number): string | null {
+  if (!data || typeof data.topic !== "string" || typeof data.dueAt !== "number") return null;
+  return Math.abs(now - data.dueAt) <= 30 * 60_000 ? data.topic : null;
+}
+
 /** Cancels the learner's waiting callback of this kind. False when there was none. */
 export async function cancelCallback(deps: CallbackDeps, callerKey: string, kind: CallbackKind): Promise<boolean> {
+  // A booked call's study-buddy topic goes with it (also when the learner texts CANCEL or STOP).
+  if (kind === "booked") await deps.store.deleteRecord(topicKey(callerKey));
   const next = await deps.store.takeRecord(nextKey(kind, callerKey), sec(deps.now()));
   if (!next || typeof next.id !== "string") return false;
   await deps.store.deleteRecord(recordKey(next.id));

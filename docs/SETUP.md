@@ -161,6 +161,16 @@ Optional ones, with their defaults, are in `.env.example`. **Save**.
 
 Kopallo reads hints of how the learner seems from their words (README, "Reading the room"). It's on by default and stores nothing. To turn it off, add `MOOD_CUES` with the value `false`.
 
+Three more optional settings, all on by default with nothing to set:
+
+| Key | Default | What it does |
+|---|---|---|
+| `EXTRA_LANGUAGES` | `af-ZA,zu-ZA,tn-ZA` | Languages a learner can switch to mid-call. `none` keeps every call in English. |
+| `LANGUAGE_VOICE` | `ygiXC2Oa1BiHksD3WkJZ-v4` | The ElevenLabs voice for those languages. |
+| `QUIET_SECONDS` | `20` | Seconds of silence before Kopallo checks in; twice that again and it says goodbye. `0` turns it off. |
+
+The quiet check needs the Lambda timeout of 2 minutes from step 2. While a call is quiet, one extra Lambda run waits in the background and looks at the call every 2 seconds; it stops as soon as the learner speaks. New AWS accounts can have a low limit on Lambda runs at once: Lambda → **Dashboard** → **Account-level concurrency**. If it shows 10, ask for more in **Service Quotas** → **AWS Lambda** → **Concurrent executions** (free), or set `QUIET_SECONDS` to `0` for the demo.
+
 ### 8. Phone number
 
 1. Twilio Console → **Phone Numbers** → **Manage** → **Buy a number**. Country **United States**, tick **Voice**, **SMS** and **MMS**. Buying costs money each month, so it's your call when.
@@ -169,7 +179,7 @@ Kopallo reads hints of how the learner seems from their words (README, "Reading 
 4. **Messaging Configuration** → **A message comes in**: **Webhook**, URL `PUBLIC_BASE_URL/sms`, **HTTP POST**.
 5. **Save configuration**.
 
-Call the number. You should hear "Hi, I'm Kopallo, your maths homework buddy...". If not, see **Troubleshooting**.
+Call the number. You should hear "Hi, it's Kopallo, your maths homework buddy!...". If not, see **Troubleshooting**.
 
 ### 8b. A South African number as well (optional)
 
@@ -402,6 +412,10 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | `/reports` answers 403, and `review_refused` in the logs | The header's code differs from `REPORT_REVIEW_CODE`. |
 | `/reports` fails with an `AccessDeniedException` about `dynamodb:Scan` | Add `dynamodb:Scan` to the policy (11a). |
 | `report_notify_failed` | The SES sender or receiver isn't verified, the account is still in the SES sandbox, or `ses:SendEmail` is missing (11a, 11b). The report is still saved. |
+| `language_switch_failed` after a learner asked for another language | Twilio turned the switch down, so the call stayed in English and Kopallo said so. Check the `relay_error` line just before it; set `EXTRA_LANGUAGES` to `none` to stop offering switches, or try another `LANGUAGE_VOICE`. |
+| `call_quiet_end`, and calls end after a quiet spell | Nobody spoke after a check-in. Raise `QUIET_SECONDS`, or set it to `0` to turn this off. |
+| `quiet_job_failed` | The Lambda couldn't start its own background run: check the `lambda:InvokeFunction` permission from step 5. The call still works, without the quiet check. |
+| Calls cut out with Lambda `TooManyRequestsException` (throttling) | The account's Lambda concurrency limit is low (see step 7). Ask for more, or set `QUIET_SECONDS` to `0`. |
 | Kopallo asks "is everything okay?" too often | The learner's words matched a hint (README, "Reading the room"). Set `MOOD_CUES` to `false` to stop the hints. |
 
 ## Adding the physics checker
@@ -414,7 +428,7 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 - Twilio per call minute: ConversationRelay $0.07, plus $0.0085 on the US number, $0.0107 on the South African number, or $0.004 from the website button.
 - Callbacks are calls Kopallo pays for: about $0.05 a minute from the South African number to a South African cellphone, about $0.014 a minute from the US number to a US phone, plus ConversationRelay's $0.07. Answering-machine detection adds $0.0075 per callback.
 - Texts: a recap to a South African cellphone is about $0.14 per part (a recap is one or two parts). Texts to US phones are under a cent each plus carrier fees, after registration (10d).
-- AWS: Lambda, API Gateway, DynamoDB and EventBridge Scheduler are cents for a hackathon's worth of calls. SES report emails are $0.10 per 1,000.
+- AWS: Lambda, API Gateway, DynamoDB and EventBridge Scheduler are cents for a hackathon's worth of calls. The quiet check adds a short Lambda run while a call is silent; it stops as soon as the learner speaks, and fits easily in Lambda's free tier for a demo. SES report emails are $0.10 per 1,000.
 - AI: Groq's and OpenRouter's free tiers cost nothing (an OpenRouter key with a credit limit of 0 can't spend). The optional Bedrock route is billed per use.
 
 Set a billing alarm in both consoles before sharing the number.

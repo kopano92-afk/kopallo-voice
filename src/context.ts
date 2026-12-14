@@ -21,7 +21,15 @@ export type Job =
   | { kind: "photo"; connectionId: string; mediaUrl: string }
   | { kind: "photo-limit"; connectionId: string }
   /** Started by EventBridge Scheduler when a callback is due. */
-  | { kind: "callback"; id: string };
+  | { kind: "callback"; id: string }
+  /**
+   * Waits, then checks in if the line has gone quiet. `marker` is the call's
+   * active turn when the wait began ("" before the learner first speaks);
+   * anything the learner says changes it, and the check-in is dropped.
+   */
+  | { kind: "quiet"; connectionId: string; marker: string; waitMs: number; round: 1 | 2; why: QuietReason };
+
+export type QuietReason = "greeting" | "reply" | "interrupt";
 
 /** Everything the handlers need, so tests can swap in fakes. */
 export interface AppContext {
@@ -127,12 +135,13 @@ export function appContext(): AppContext {
       );
     },
   };
+  const send = makeSender(callbackEndpoint(cfg.wsUrl));
   cached = {
     cfg,
     store,
     turn: {
       store,
-      send: makeSender(callbackEndpoint(cfg.wsUrl)),
+      send,
       stream: ai.stream(cfg.aiRoutes),
       settings: {
         model: cfg.model,
@@ -145,7 +154,7 @@ export function appContext(): AppContext {
       now: () => Date.now(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       log,
-      tools: makeToolRunner({ cfg, store, ports, now: () => Date.now(), newId, log }),
+      tools: makeToolRunner({ cfg, store, ports, now: () => Date.now(), newId, log, send }),
     },
     async startJob(job) {
       if (!cfg.functionName) throw new Error("AWS_LAMBDA_FUNCTION_NAME is not set");

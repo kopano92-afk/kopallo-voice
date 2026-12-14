@@ -34,6 +34,9 @@ export function testConfig(over: Partial<Config> = {}): Config {
     thinking: "adaptive",
     eagerToolStreaming: true,
     language: "en-US",
+    extraLanguages: ["af-ZA", "zu-ZA", "tn-ZA"],
+    languageVoice: "ygiXC2Oa1BiHksD3WkJZ-v4",
+    quietSeconds: 20,
     ttsProvider: null,
     voice: null,
     transcriptionProvider: null,
@@ -174,7 +177,11 @@ export function makeContext(
     now,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     log,
-    tools: makeToolRunner({ cfg, store, ports, now, newId, log }),
+    tools: makeToolRunner({ cfg, store, ports, now, newId, log, send: async (connectionId, data) => {
+      if (!store.calls.has(connectionId)) return false;
+      sent.push({ connectionId, data });
+      return true;
+    } }),
   };
   const ctx: AppContext = {
     cfg,

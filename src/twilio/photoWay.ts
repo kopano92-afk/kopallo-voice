@@ -15,17 +15,33 @@ export function photoWayFor(cfg: Config, from: string, to: string): PhotoWay {
   return cfg.photoTextNumbers.includes(to.trim()) ? "text" : "none";
 }
 
-const GREETING_START =
-  "Hi, I'm Kopallo, your maths homework buddy. Read me a question and your working, line by line, and I'll check each step with you.";
+const GREETING_START = "Hi, it's Kopallo, your maths homework buddy!";
+const GREETING_END = " What are you working on today?";
 
 const GREETING_PHOTO: Record<PhotoWay, string> = {
-  text: " You can also text a photo of your working to this number while we talk.",
-  web: " You can also add a photo of your working on the page while we talk.",
+  text: " You can text me a photo of your working while we talk.",
+  web: " You can add a photo of your working on the page while we talk.",
   none: "",
 };
 
-export function welcomeFor(way: PhotoWay): string {
-  return GREETING_START + GREETING_PHOTO[way];
+/**
+ * The spoken greeting: short and warm, ending on a question so the learner
+ * knows it's their turn. `languageLine` comes from greetingLanguageLine().
+ */
+export function welcomeFor(way: PhotoWay, languageLine = ""): string {
+  return GREETING_START + GREETING_PHOTO[way] + languageLine + GREETING_END;
+}
+
+const CALLBACK_START = "Hi, it's Kopallo, calling you back as you asked!";
+
+/**
+ * The greeting when Kopallo rings the learner back. `planned` is true when
+ * they booked the call to carry on with something ("call me at 4 to finish
+ * fractions"), so the greeting picks that up.
+ */
+export function callbackWelcome(way: PhotoWay, planned: boolean): string {
+  const photo = way === "text" ? GREETING_PHOTO.text : "";
+  return CALLBACK_START + photo + (planned ? " Ready to pick up where we left off?" : GREETING_END);
 }
 
 const NOTES: Record<PhotoWay, string> = {

@@ -18,12 +18,14 @@ Caller ──phone or browser──▶ Twilio ──POST /voice──▶ Lambda 
                                └──speaks it (text-to-speech), listens again
 ```
 
-- **Speech in and out** is ConversationRelay: Twilio turns the caller's speech into text and speaks Kopallo's text back. The caller can cut in at any time; Kopallo stops at once and answers what they said instead.
+- **Speech in and out** is ConversationRelay: Twilio turns the caller's speech into text and speaks Kopallo's text back. The caller can cut in at any time; Kopallo stops at once, remembers exactly how much of its reply the caller heard, and answers what they said instead. See [Talking like a person](#talking-like-a-person).
+- **Languages**: a learner can say "can we talk in isiZulu?" and Kopallo switches its voice and listening to isiZulu mid-call. Afrikaans and Setswana work the same way. See [Languages](#languages).
 - **Each reply** comes from the first AI route that can answer, streamed phrase by phrase so Kopallo starts speaking quickly. See [Which AI answers](#which-ai-answers).
 - **The maths** is never judged by the model alone. The model calls the `check_working` tool, which runs Kopallo's step checker (mathjs, exact numerical checks), and explains its result.
 - **Photos**: from a US or Canadian phone the learner can text a photo to the number; from the website they tap **Send a photo**. A vision model reads the lines from the photo, the checker checks them, and Kopallo talks them through on the call. (MMS only works between US and Canadian phones, so learners elsewhere use the website.) One deployment can answer a US and a South African number at once; `PHOTO_TEXT_NUMBERS` says which numbers offer texted photos, and the tutor never offers a route the call doesn't have.
 - **Call state** (the conversation so far) lives in one DynamoDB item per call and is deleted when the call ends.
 - **Callbacks**: ring the South African number and Kopallo refuses the call, so it costs nothing, then rings back 5 minutes later. On any call a learner can say "call me back tomorrow at 4", or text the US number "call me in 10 minutes". EventBridge Scheduler starts the callback at the right minute, and answering-machine detection hangs up on voicemail.
+- **Study buddy**: near the end of a call Kopallo can offer "want me to call you at 4 to finish these?". At four it rings, greets them with "ready to pick up where we left off?", and opens with what they wanted to finish. Text CANCEL to stop it.
 - **Memory, with a yes**: Kopallo can keep up to three short maths notes about a learner's mistakes for 30 days and open their next call with a warm-up on one. "Forget me" deletes everything at once.
 - **Recap text, with a yes**: when the call ends, Kopallo texts the mistake to watch and one practice question.
 - **Work you can hear**: like a receptionist typing while you talk, Kopallo says what it's doing as it does it ("I'm writing that in your study log now", "I'm booking that now") and only says it's done once the tool has done it. If the model goes straight to a tool without a word, Kopallo fills the gap with a short line such as "One moment, I'm filing your report." The words go out before the tool runs.
@@ -63,6 +65,50 @@ Each sign becomes a short hint for that one reply. The hint is fixed wording: no
 
 **Why Kopallo can't hear coughs or screams directly.** ConversationRelay hands Kopallo text, not sound, so a cough reaches it only if the speech-to-text writes something. Twilio can also copy the raw audio to a second connection (Media Streams), but that sends about 50 small audio packets a second. On this setup each packet would start a separate Lambda run with nothing kept between runs, so there's nowhere to collect a second of sound and run a sound classifier. Twilio's docs also don't say whether a Media Stream can run alongside ConversationRelay on the same call. Hearing sounds properly would need an always-on server (for example on EC2 or Fargate) running a free sound model such as YAMNet, which costs money each month and is a bigger setup. It's a possible later step.
 
+## Talking like a person
+
+Phone calls are messy: people cut in, go quiet, cough, and the line breaks up. Kopallo tries to handle each of these the way a person on the phone would.
+
+- **Interruptions.** When the caller starts talking, ConversationRelay stops the voice and tells Kopallo how much of the reply the caller actually heard (`utteranceUntilInterrupt`). Kopallo stops the AI request at once, keeps nothing of the unheard part in the conversation, and tells the next reply exactly what the caller heard, so it doesn't assume they heard the end of a sentence they cut off.
+- **When the line goes quiet.** Twilio sends nothing while a caller is silent, so Kopallo keeps its own timer. After the greeting, after each reply (once it has had time to be heard), and after a cut-off with no words, a short background job waits `QUIET_SECONDS` (20 by default). If nobody has spoken, Kopallo checks in with one short line in the call's language ("take your time, I'm here", or "can you hear me okay?"). If it's still quiet after twice as long again, it says "It's gone quiet, so I'll say goodbye for now" and hangs up, so a phone left on a desk doesn't run for 15 minutes. The waiting job looks at the call every 2 seconds and stops as soon as the learner speaks. `QUIET_SECONDS=0` turns this off.
+- **A bad line.** If the words that come through look garbled or cut off, Kopallo says it didn't catch that and asks them to say it again, instead of guessing.
+- **The greeting** is short and ends on a question, so the learner knows it's their turn: "Hi, it's Kopallo, your maths homework buddy! What are you working on today?", plus one line on sending photos and, for South African and website callers, the languages.
+- **The voice.** ConversationRelay's default voice is an ElevenLabs voice, and Kopallo keeps it unless you set `TTS_VOICE`. A good warm alternative is `UgBBYS2sOqTuMpoF3BR0-v4` (Twilio's default English voice, on ElevenLabs' Eleven v4 model). Voices go through Twilio, so there's no ElevenLabs account or key.
+
+## Languages
+
+A learner can ask to switch language at any point in the call, or Kopallo can offer when the learner starts speaking another language. The tutor calls the `switch_language` tool, which sends ConversationRelay a `language` message that changes both the speech-to-text and the voice for the rest of the call (or until they switch back).
+
+| Language | Voice (ElevenLabs Eleven v4) | Listening (Deepgram Nova-3) |
+|---|---|---|
+| English | Twilio's default, or `TTS_VOICE` | English |
+| Afrikaans | `ygiXC2Oa1BiHksD3WkJZ-v4` (`LANGUAGE_VOICE`) | `af-ZA` |
+| isiZulu | same voice | `zu` |
+| Setswana | same voice | `tn` |
+
+**Being honest about the rest.** As of December 2026 no voice on Twilio speaks isiXhosa or Sesotho, and Deepgram only hears isiXhosa mixed with English, so Kopallo says kindly that it can't speak those on the line yet and offers the ones it can. If Twilio turns a switch down, the call carries on in the old language, and Kopallo says so in that language instead of pretending. The maths checker works on the maths, so it's the same in every language. How well the free AI models speak isiZulu and Setswana varies, so test with a fluent speaker before showing learners. `EXTRA_LANGUAGES` picks the languages (`none` turns switching off).
+
+## Reply speed
+
+Every reply logs a `turn_timing` line with no words in it:
+
+| Field | Meaning |
+|---|---|
+| `firstWordsMs` | From the learner finishing speaking to Kopallo sending its first phrase to be spoken |
+| `aiFirstTextMs` | How long the AI took to start answering |
+| `waitMs` | Time spent waiting for an earlier reply to stop |
+| `totalMs`, `rounds` | The whole reply, and how many AI requests it took (tool calls add rounds) |
+
+To see the averages: CloudWatch → **Logs Insights** → choose the `/aws/lambda/kopallo-voice` log group → paste this query → **Run query**:
+
+```
+fields firstWordsMs
+| filter event = "turn_timing" and outcome = "answered"
+| stats avg(firstWordsMs), pct(firstWordsMs, 50), pct(firstWordsMs, 90), count()
+```
+
+Twilio's own speech-to-text and text-to-speech time comes on top of this, and the log can't see it.
+
 ## Safety and privacy
 
 - Every Twilio webhook and the WebSocket handshake must carry a valid Twilio signature, so nobody else can drive the tutor or run up the bill.
@@ -97,10 +143,12 @@ Each sign becomes a short hint for that one reply. The hint is fixed wording: no
 | `src/store/` | DynamoDB call state with turn locking |
 | `src/http/` | `/voice`, `/sms`, `/connect-action`, `/callback-answer`, `/token`, `/photo`, `/reports` |
 | `src/twilio/photoWay.ts` | Which photo route a call has (text, website or none) and the greeting for it |
-| `src/jobs/photo.ts` | Runs background jobs: reading a photo, and a callback that is due |
+| `src/jobs/photo.ts` | Runs background jobs: reading a photo, a callback that is due, and a quiet-line check |
+| `src/features/quiet.ts` | What Kopallo does when the line goes quiet: one check-in, then goodbye |
+| `src/features/languages.ts` | Languages a call can switch to, and the message that switches them |
 | `src/features/callbacks.ts` | Books, cancels and places callbacks (EventBridge Scheduler, Twilio) |
 | `src/features/textBooking.ts` | Books or cancels a call from a text message |
-| `src/features/tools.ts` | The tutor's callback, memory, study log, recap and report tools |
+| `src/features/tools.ts` | The tutor's callback, study buddy, language, memory, study log, recap and report tools |
 | `src/features/memory.ts` | Mistake notes and the study log kept between calls |
 | `src/features/reports.ts` | Anonymous bullying reports: filing, reference numbers, checking, listing |
 | `src/features/helpLines.ts` | Emergency and help line numbers for South Africa and North America |
@@ -111,7 +159,8 @@ Each sign becomes a short hint for that one reply. The hint is fixed wording: no
 | `src/tutor/bookingReader.ts` | Reads a booking text into a day and time |
 | `src/shared/verify/` | Step checker, copied from the main Kopallo app (`src/lib/verify/`) |
 | `web/KopalloCallButton.tsx` | **Call Kopallo** button for the website (Twilio Voice JS SDK) |
-| `test/` | 126 tests, including a whole simulated call and a turn on a fake Groq |
+| `docs/SUBMISSION.md` | Devpost description, demo video script and architecture diagram |
+| `test/` | 150 tests, including a whole simulated call and a turn on a fake Groq |
 
 ## Commands
 

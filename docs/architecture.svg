@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="640" fill="#ffffff"/>
+  <text x="600" y="40" text-anchor="middle" font-size="26" font-weight="bold" fill="#1d2b3a">Kopallo Voice: how a call works</text>
+
+  <!-- Learner -->
+  <rect x="30" y="250" width="160" height="90" rx="14" fill="#fde9c9" stroke="#c98a1b" stroke-width="2"/>
+  <text x="110" y="288" text-anchor="middle" font-size="18" font-weight="bold" fill="#1d2b3a">Learner</text>
+  <text x="110" y="312" text-anchor="middle" font-size="14" fill="#333">phone or website</text>
+
+  <!-- Twilio -->
+  <rect x="250" y="200" width="230" height="190" rx="14" fill="#fde2e4" stroke="#d32f45" stroke-width="2"/>
+  <text x="365" y="232" text-anchor="middle" font-size="18" font-weight="bold" fill="#1d2b3a">Twilio</text>
+  <text x="365" y="258" text-anchor="middle" font-size="14" fill="#333">Voice, SMS</text>
+  <rect x="268" y="275" width="194" height="98" rx="10" fill="#ffffff" stroke="#d32f45"/>
+  <text x="365" y="300" text-anchor="middle" font-size="15" font-weight="bold" fill="#1d2b3a">ConversationRelay</text>
+  <text x="365" y="322" text-anchor="middle" font-size="13" fill="#333">Deepgram listening</text>
+  <text x="365" y="340" text-anchor="middle" font-size="13" fill="#333">ElevenLabs voices</text>
+  <text x="365" y="358" text-anchor="middle" font-size="13" fill="#333">interrupts, languages</text>
+
+  <!-- Entry points -->
+  <rect x="560" y="140" width="200" height="70" rx="12" fill="#e3effd" stroke="#2f6fd3" stroke-width="2"/>
+  <text x="660" y="170" text-anchor="middle" font-size="15" font-weight="bold" fill="#1d2b3a">Lambda Function URL</text>
+  <text x="660" y="192" text-anchor="middle" font-size="12" fill="#333">/voice /sms /callback-answer</text>
+  <rect x="560" y="380" width="200" height="70" rx="12" fill="#e3effd" stroke="#2f6fd3" stroke-width="2"/>
+  <text x="660" y="410" text-anchor="middle" font-size="15" font-weight="bold" fill="#1d2b3a">API Gateway</text>
+  <text x="660" y="432" text-anchor="middle" font-size="12" fill="#333">WebSocket: the live call</text>
+
+  <!-- Lambda -->
+  <rect x="820" y="230" width="200" height="130" rx="14" fill="#fff3d6" stroke="#e08a00" stroke-width="2"/>
+  <text x="920" y="266" text-anchor="middle" font-size="18" font-weight="bold" fill="#1d2b3a">AWS Lambda</text>
+  <text x="920" y="290" text-anchor="middle" font-size="13" fill="#333">turns, locking, tools</text>
+  <text x="920" y="310" text-anchor="middle" font-size="13" fill="#333">background jobs:</text>
+  <text x="920" y="328" text-anchor="middle" font-size="13" fill="#333">photos, quiet-line check</text>
+
+  <!-- AI chain -->
+  <rect x="790" y="60" width="260" height="100" rx="14" fill="#e6f4ea" stroke="#2e8b57" stroke-width="2"/>
+  <text x="920" y="90" text-anchor="middle" font-size="16" font-weight="bold" fill="#1d2b3a">Free AI chain</text>
+  <text x="920" y="114" text-anchor="middle" font-size="13" fill="#333">Groq, then OpenRouter,</text>
+  <text x="920" y="134" text-anchor="middle" font-size="13" fill="#333">then Bedrock (optional)</text>
+
+  <!-- Tools -->
+  <rect x="1060" y="60" width="125" height="160" rx="14" fill="#efe7fb" stroke="#7b4fd3" stroke-width="2"/>
+  <text x="1122" y="88" text-anchor="middle" font-size="15" font-weight="bold" fill="#1d2b3a">Tools</text>
+  <text x="1122" y="112" text-anchor="middle" font-size="12" fill="#333">exact maths</text>
+  <text x="1122" y="130" text-anchor="middle" font-size="12" fill="#333">checker</text>
+  <text x="1122" y="152" text-anchor="middle" font-size="12" fill="#333">callbacks</text>
+  <text x="1122" y="172" text-anchor="middle" font-size="12" fill="#333">languages</text>
+  <text x="1122" y="192" text-anchor="middle" font-size="12" fill="#333">study log, reports</text>
+
+  <!-- DynamoDB -->
+  <rect x="820" y="440" width="200" height="90" rx="14" fill="#e3effd" stroke="#2f6fd3" stroke-width="2"/>
+  <text x="920" y="472" text-anchor="middle" font-size="16" font-weight="bold" fill="#1d2b3a">DynamoDB</text>
+  <text x="920" y="494" text-anchor="middle" font-size="12" fill="#333">call state, study log,</text>
+  <text x="920" y="512" text-anchor="middle" font-size="12" fill="#333">callbacks, reports</text>
+
+  <!-- Scheduler -->
+  <rect x="1050" y="300" width="135" height="90" rx="14" fill="#fde9c9" stroke="#c98a1b" stroke-width="2"/>
+  <text x="1117" y="330" text-anchor="middle" font-size="14" font-weight="bold" fill="#1d2b3a">EventBridge</text>
+  <text x="1117" y="350" text-anchor="middle" font-size="14" font-weight="bold" fill="#1d2b3a">Scheduler</text>
+  <text x="1117" y="372" text-anchor="middle" font-size="12" fill="#333">study-buddy calls</text>
+
+  <!-- CloudWatch -->
+  <rect x="1050" y="440" width="135" height="90" rx="14" fill="#f1f1f1" stroke="#777" stroke-width="2"/>
+  <text x="1117" y="472" text-anchor="middle" font-size="14" font-weight="bold" fill="#1d2b3a">CloudWatch</text>
+  <text x="1117" y="494" text-anchor="middle" font-size="12" fill="#333">reply speed,</text>
+  <text x="1117" y="512" text-anchor="middle" font-size="12" fill="#333">no words logged</text>
+
+  <!-- Arrows -->
+  <g stroke="#444" stroke-width="2" fill="none">
+    <line x1="190" y1="295" x2="246" y2="295" marker-end="url(#a)" marker-start="url(#a)"/>
+    <path d="M480 230 C 520 200, 530 180, 556 178" marker-end="url(#a)"/>
+    <path d="M480 360 C 520 400, 530 412, 556 414" marker-end="url(#a)" marker-start="url(#a)"/>
+    <path d="M760 178 C 790 190, 800 220, 830 232" marker-end="url(#a)"/>
+    <path d="M760 414 C 790 400, 800 380, 830 358" marker-end="url(#a)"/>
+    <line x1="920" y1="230" x2="920" y2="164" marker-end="url(#a)" marker-start="url(#a)"/>
+    <line x1="1050" y1="110" x2="1056" y2="110" marker-end="url(#a)"/>
+    <line x1="920" y1="360" x2="920" y2="436" marker-end="url(#a)" marker-start="url(#a)"/>
+    <line x1="1020" y1="320" x2="1046" y2="335" marker-end="url(#a)" marker-start="url(#a)"/>
+    <line x1="1020" y1="350" x2="1046" y2="470" marker-end="url(#a)"/>
+    <path d="M840 360 C 700 600, 420 600, 380 394" marker-end="url(#a)" stroke-dasharray="6 4"/>
+  </g>
+  <text x="218" y="285" text-anchor="middle" font-size="12" fill="#444">call</text>
+  <text x="600" y="590" text-anchor="middle" font-size="13" fill="#444">places the callback at the booked minute</text>
+  <text x="600" y="620" text-anchor="middle" font-size="13" fill="#666">Twilio, AWS and free AI models. The maths is always checked by an exact checker, never guessed.</text>
+</svg>

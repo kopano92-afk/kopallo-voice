@@ -3,6 +3,7 @@ import { callerKey, dayKey, endOfDayPlus } from "../callerKey";
 import { photoWayFor, welcomeFor } from "../twilio/photoWay";
 import { conversationRelayTwiml, sayAndHangUp, twimlDocument } from "../twilio/twiml";
 import { bookCallback } from "../features/callbacks";
+import { greetingLanguageLine } from "../features/languages";
 import { forbidden, formParams, verifyTwilioWebhook, xml, type HttpEvent, type HttpResult } from "./common";
 
 export const DAILY_LIMIT_MESSAGE =
@@ -58,5 +59,5 @@ export async function handleVoice(ctx: AppContext, event: HttpEvent): Promise<Ht
   // South African one). Only the greeting changes, to name a photo route this
   // call really has.
   const way = photoWayFor(cfg, from, params.To ?? "");
-  return xml(conversationRelayTwiml(cfg, { welcomeGreeting: welcomeFor(way) }));
+  return xml(conversationRelayTwiml(cfg, { welcomeGreeting: welcomeFor(way, greetingLanguageLine(cfg, from)) }));
 }

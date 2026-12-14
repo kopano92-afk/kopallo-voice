@@ -63,7 +63,7 @@ describe("two numbers on one Lambda", () => {
   it("offers texted photos only on the number listed in PHOTO_TEXT_NUMBERS", async () => {
     const t = makeContext({ cfg: cfg() });
     const us = await handleVoice(t.ctx, twilioPost("/voice", { AccountSid: ACCOUNT_SID, From: "+27820000001", To: US }));
-    expect(us.body).toContain(escapeXml("text a photo of your working to this number"));
+    expect(us.body).toContain(escapeXml("text me a photo of your working"));
     const za = await handleVoice(t.ctx, twilioPost("/voice", { AccountSid: ACCOUNT_SID, From: "+27820000002", To: ZA }));
     expect(za.body).toContain("<ConversationRelay");
     expect(za.body).not.toContain("photo");

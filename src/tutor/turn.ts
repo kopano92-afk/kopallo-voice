@@ -82,6 +82,7 @@ const WORKING_WORDS: Record<string, string> = {
   text_recap: "I'm setting up your recap text.",
   file_report: "One moment, I'm filing your report.",
   check_report: "Let me look that report up.",
+  switch_language: "One moment, I'm switching language.",
 };
 
 export function workingPhrase(toolNames: string[]): string {
@@ -92,6 +93,7 @@ export function workingPhrase(toolNames: string[]): string {
 /** Reasons sent in the end message; the Connect action says goodbye for each. */
 export const END_TIME_LIMIT = "time-limit";
 export const END_HISTORY_FULL = "history-full";
+export const END_QUIET = "quiet";
 
 function quote(text: string): string {
   const t = text.replace(/\s+/g, " ").trim();
@@ -205,8 +207,9 @@ async function toolResults(
  * turn then stops speaking at once, keeps the stored history unchanged (it is
  * append-only) and leaves a note so the next turn knows what was cut off.
  */
-export async function runTurn(deps: TurnDeps, connectionId: string, turnId: string): Promise<TurnOutcome> {
+export async function runTurn(deps: TurnDeps, connectionId: string, turnId: string, receivedAt?: number): Promise<TurnOutcome> {
   const { store, settings } = deps;
+  const started = receivedAt ?? deps.now();
 
   let state: CallState;
   const waitStart = deps.now();
@@ -241,7 +244,9 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
   let cue: RequestCue | null = null;
   if (settings.moodCues) {
     const before = earlierLearnerLines(state.history);
-    const note = cueNote(readCues(state.pending.join(" "), before), before);
+    // Only the learner's own words: Kopallo's notes (a photo, a quiet line) are left out.
+    const said = state.pending.filter((p) => !p.trimStart().startsWith("(")).join(" ");
+    const note = cueNote(readCues(said, before), before);
     if (note) cue = { index: state.history.length, text: note };
   }
   const controller = new AbortController();
@@ -250,6 +255,12 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
   let gone = false;
   let spoken = "";
   let chain: Promise<void> = Promise.resolve();
+  // Timings for the log (milliseconds, no content): how long until the caller
+  // heard the first words, and how long the AI took to start answering.
+  const lockedAt = deps.now();
+  let firstWordsAt: number | null = null;
+  let aiFirstTextMs: number | null = null;
+  let rounds = 0;
 
   const stop = (why: "superseded" | "gone") => {
     if (why === "superseded") superseded = true;
@@ -263,6 +274,7 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
       if (superseded || gone) return;
       if (!(await store.isActive(connectionId, turnId))) return stop("superseded");
       if (!(await deps.send(connectionId, textToken(phrase, last)))) return stop("gone");
+      if (firstWordsAt === null && phrase.trim()) firstWordsAt = deps.now();
       spoken += phrase;
     });
   };
@@ -289,9 +301,12 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
     for (let round = 0; ; round++) {
       const params = buildParams(settings, messages, round < MAX_TOOL_ROUNDS, cue);
       let roundSpoke = false;
+      rounds = round + 1;
+      const askedAt = deps.now();
       const message = await deps.stream(
         params,
         (delta) => {
+          if (round === 0 && aiFirstTextMs === null && delta.trim()) aiFirstTextMs = deps.now() - askedAt;
           for (const phrase of chunker.push(delta)) {
             speak(phrase, false);
             roundSpoke = true;
@@ -345,6 +360,16 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
     }
   }
   await chain;
+
+  deps.log("turn_timing", {
+    connectionId,
+    outcome: gone ? "gone" : superseded ? "superseded" : outcome,
+    waitMs: lockedAt - started,
+    firstWordsMs: firstWordsAt === null ? null : firstWordsAt - started,
+    aiFirstTextMs,
+    totalMs: deps.now() - started,
+    rounds,
+  });
 
   if (gone) {
     deps.log("turn_call_gone", { connectionId });

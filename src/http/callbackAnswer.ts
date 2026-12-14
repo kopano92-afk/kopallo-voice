@@ -1,9 +1,9 @@
 import type { AppContext } from "../context";
-import { photoWayFor } from "../twilio/photoWay";
+import { callbackWelcome, photoWayFor } from "../twilio/photoWay";
+import { callerKey } from "../callerKey";
+import { plannedTopic, topicKey } from "../features/callbacks";
 import { conversationRelayTwiml, twimlDocument } from "../twilio/twiml";
 import { forbidden, formParams, verifyTwilioWebhook, xml, type HttpEvent, type HttpResult } from "./common";
-
-export const CALLBACK_GREETING_START = "Hi, it's Kopallo, calling you back as you asked. Read me a maths question and your working, line by line, and I'll check each step with you.";
 
 const MACHINE = new Set(["machine_start", "machine_end_beep", "machine_end_silence", "machine_end_other", "fax"]);
 
@@ -13,7 +13,7 @@ const MACHINE = new Set(["machine_start", "machine_end_beep", "machine_end_silen
  * box for fifteen minutes); otherwise the call goes to ConversationRelay.
  */
 export async function handleCallbackAnswer(ctx: AppContext, event: HttpEvent): Promise<HttpResult> {
-  const { cfg } = ctx;
+  const { cfg, store } = ctx;
   const params = formParams(event);
   if (!verifyTwilioWebhook(cfg, event, params)) return forbidden();
   if (params.Direction !== "outbound-api" || !cfg.callbackLines.includes(params.From ?? "")) {
@@ -24,7 +24,10 @@ export async function handleCallbackAnswer(ctx: AppContext, event: HttpEvent): P
     return xml(twimlDocument("<Hangup/>"));
   }
   const way = photoWayFor(cfg, params.To ?? "", params.From ?? "");
-  const photo = way === "text" ? " You can also text a photo of your working to this number while we talk." : "";
-  ctx.turn.log("callback_answered", { callSid: params.CallSid ?? null });
-  return xml(conversationRelayTwiml(cfg, { welcomeGreeting: CALLBACK_GREETING_START + photo }));
+  // A study-buddy call the learner booked to carry on with something.
+  const nowSec = Math.floor(ctx.turn.now() / 1000);
+  const record = await store.getRecord(topicKey(callerKey(cfg.callerHashSecret, params.To ?? "")), nowSec);
+  const planned = plannedTopic(record, ctx.turn.now()) !== null;
+  ctx.turn.log("callback_answered", { callSid: params.CallSid ?? null, planned });
+  return xml(conversationRelayTwiml(cfg, { welcomeGreeting: callbackWelcome(way, planned) }));
 }

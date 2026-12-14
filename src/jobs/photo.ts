@@ -2,6 +2,7 @@ import type { AppContext, Job } from "../context";
 import { runCheck } from "../tutor/prompt";
 import { runTurn, type TurnOutcome } from "../tutor/turn";
 import { runCallback } from "../features/callbacks";
+import { MAX_WAIT_MS, runQuiet } from "../features/quiet";
 import type { PhotoReading } from "../tutor/vision";
 
 const NOTE_LIMIT =
@@ -24,6 +25,13 @@ export function parseJob(value: unknown): Job | null {
   }
   if (typeof j.connectionId !== "string" || !j.connectionId || j.connectionId.length > 128) return null;
   if (j.kind === "photo-limit") return { kind: "photo-limit", connectionId: j.connectionId };
+  if (j.kind === "quiet") {
+    if (typeof j.marker !== "string" || j.marker.length > 128) return null;
+    if (typeof j.waitMs !== "number" || !Number.isFinite(j.waitMs) || j.waitMs < 0 || j.waitMs > MAX_WAIT_MS) return null;
+    if (j.round !== 1 && j.round !== 2) return null;
+    if (j.why !== "greeting" && j.why !== "reply" && j.why !== "interrupt") return null;
+    return { kind: "quiet", connectionId: j.connectionId, marker: j.marker, waitMs: j.waitMs, round: j.round, why: j.why };
+  }
   if (j.kind === "photo" && typeof j.mediaUrl === "string" && j.mediaUrl.length < 512) {
     return { kind: "photo", connectionId: j.connectionId, mediaUrl: j.mediaUrl };
   }
@@ -62,7 +70,7 @@ export async function talkThroughPhoto(
   return outcome;
 }
 
-/** Runs an asynchronous job: a photo from POST /sms, or a callback that is due. */
+/** Runs an asynchronous job: a photo from POST /sms, a callback that is due, or a quiet-line check. */
 export async function runJob(ctx: AppContext, job: Job): Promise<void> {
   if (job.kind === "callback") {
     await runCallback(
@@ -73,6 +81,10 @@ export async function runJob(ctx: AppContext, job: Job): Promise<void> {
   }
   if (job.kind === "photo-limit") {
     await talkThroughPhoto(ctx, job.connectionId, "limit");
+    return;
+  }
+  if (job.kind === "quiet") {
+    await runQuiet(ctx, job);
     return;
   }
   await talkThroughPhoto(ctx, job.connectionId, () => ctx.readTwilioPhoto(job.mediaUrl));

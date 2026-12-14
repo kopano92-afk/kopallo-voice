@@ -23,6 +23,8 @@ export interface CallState {
   recap: string | null;
   /** The learner's time zone (IANA name), for dates in the study log. Null before setup. */
   zone: string | null;
+  /** The turn that should be speaking ("" before the learner first speaks). Anything the learner says changes it. */
+  activeTurn: string;
 }
 
 /** What the WebSocket setup message tells us about a call. */
