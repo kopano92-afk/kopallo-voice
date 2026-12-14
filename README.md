@@ -41,9 +41,11 @@ Kopallo keeps one conversation format and can send each request to several AI pr
 2. **OpenRouter, free models** (optional backup): `openrouter/free` picks a free model that supports tools. By default Kopallo asks OpenRouter to use only hosts that don't keep or train on prompts, which leaves fewer free models.
 3. **Claude Haiku 5.5 on Amazon Bedrock** (optional last): only when `AI_ROUTES` lists `bedrock`, or when no free key is set.
 
-A route is skipped for a while when it's rate-limited (it waits as long as the provider asks), rejects the key (10 minutes), fails or says nothing for 7 seconds (20 seconds), and once it reaches its daily cap (`GROQ_DAILY_CAP` 900, `OPENROUTER_DAILY_CAP` 45 requests per model). The skip is stored in DynamoDB, so every Lambda run skips it. If a reply fails after Kopallo has started speaking, it doesn't restart on another model (that would repeat or contradict itself); the caller hears a short sorry and can say it again.
+A route is skipped for a while when it's rate-limited (as long as the provider's `retry-after` or reset headers say), rejects the key (10 minutes), fails or says nothing for 7 seconds (20 seconds), and once it reaches its daily cap (`GROQ_DAILY_CAP` 900, `OPENROUTER_DAILY_CAP` 45 requests per model). The skip is stored in DynamoDB, so every Lambda run skips it. If a reply fails after Kopallo has started speaking, it doesn't restart on another model (that would repeat or contradict itself); the caller hears a short sorry and can say it again.
 
-Free limits fit a judges' demo, not a school: Groq's free tier allows about 30 requests a minute, 1,000 a day and 8,000 tokens a minute per model, and a Kopallo request is about 3,000 to 5,000 tokens, so expect a few calls at once at most. Long calls send the first note and the latest 24 messages (`AI_HISTORY_MESSAGES`) to stay under the token limit.
+When every route is at its per-minute limit at once, Kopallo doesn't give up straight away. If one frees up within `AI_RATE_WAIT_SECONDS` (8 by default), it says "One moment" once, in the call's language, waits, and answers. Only if none frees up in time does the caller hear the sorry line.
+
+Free limits fit a judges' demo, not a school: Groq's free tier allows about 30 requests a minute, 1,000 a day and 8,000 tokens a minute per model, and a Kopallo request is about 3,000 to 4,000 tokens, so expect a few calls at once at most. Long calls send the first note and the latest 12 messages (`AI_HISTORY_MESSAGES`) to stay under the token limit; anything the learner said in the dropped turns (their name, grade, test day) goes along in a short note, so Kopallo still knows it. Replies are capped at `AI_MAX_TOKENS` (1000).
 
 **Google Gemini is left out on purpose.** The Gemini API's terms say it may not be used in a service that is directed at, or likely to be used by, people under 18, paid or free, and Kopallo is for school learners.
 
@@ -77,7 +79,7 @@ Phone calls are messy: people cut in, go quiet, cough, and the line breaks up. K
 
 ## Languages
 
-A learner can ask to switch language at any point in the call, or Kopallo can offer when the learner starts speaking another language. The tutor calls the `switch_language` tool, which sends ConversationRelay a `language` message that changes both the speech-to-text and the voice for the rest of the call (or until they switch back).
+A learner can ask to switch language at any point in the call, and Kopallo also follows them by itself: before each reply it reads the learner's latest line, and if most of it is in another language it supports, it switches the call to that language first, then answers in it. If the learner goes back to English, so does the call. One or two words ("yebo", "okay") never switch it, and a mixed line counts as the language most of it is in. Each reply is in one language only. Either way the tutor uses the `switch_language` tool, which sends ConversationRelay a `language` message that changes both the speech-to-text and the voice for the rest of the call (or until they switch back).
 
 | Language | Voice (ElevenLabs Eleven v4) | Listening (Deepgram Nova-3) |
 |---|---|---|
@@ -86,7 +88,7 @@ A learner can ask to switch language at any point in the call, or Kopallo can of
 | isiZulu | same voice | `zu` |
 | Setswana | same voice | `tn` |
 
-**Being honest about the rest.** As of December 2026 no voice on Twilio speaks isiXhosa or Sesotho, and Deepgram only hears isiXhosa mixed with English, so Kopallo says kindly that it can't speak those on the line yet and offers the ones it can. If Twilio turns a switch down, the call carries on in the old language, and Kopallo says so in that language instead of pretending. The maths checker works on the maths, so it's the same in every language. How well the free AI models speak isiZulu and Setswana varies, so test with a fluent speaker before showing learners. `EXTRA_LANGUAGES` picks the languages (`none` turns switching off).
+**Being honest about the rest.** As of December 2026 no voice on Twilio speaks isiXhosa or Sesotho, and Deepgram only hears isiXhosa mixed with English, so Kopallo says kindly that it can't speak those on the line yet and offers the ones it can. If Twilio turns a switch down, the call carries on in the old language, and Kopallo says so in that language instead of pretending. The maths checker works on the maths, so it's the same in every language. How well the free AI models speak isiZulu and Setswana varies: in our tests they made spelling mistakes in isiZulu and slipped Sesotho words into Setswana. Kopallo tells the model to keep it simple, keep maths words in English and keep Setswana apart from Sesotho, which helps but doesn't fix it, so test with a fluent speaker before showing learners. When a learner speaks Sesotho, Kopallo says kindly that the line can't speak it yet and offers the languages it can. `EXTRA_LANGUAGES` picks the languages (`none` turns switching off).
 
 ## Reply speed
 
@@ -135,6 +137,7 @@ Twilio's own speech-to-text and text-to-speech time comes on top of this, and th
 | `src/tutor/prompt.ts` | Tutor instructions and the `check_working` tool |
 | `src/tutor/cues.ts` | Reads hints of how the learner may feel from their words, for this turn only |
 | `src/tutor/speech.ts` | Splits streamed text into speakable phrases |
+| `src/tutor/selfTalk.ts` | Takes the model's notes to itself ("the user might...") out of a reply before it's spoken or saved |
 | `src/tutor/vision.ts` | Downloads and reads photos of working |
 | `src/ai/routes.ts` | Reads `AI_ROUTES`: which provider and model answers, in order |
 | `src/ai/chain.ts` | Tries each route, skips resting or capped ones, never restarts after words are spoken |
@@ -146,6 +149,7 @@ Twilio's own speech-to-text and text-to-speech time comes on top of this, and th
 | `src/jobs/photo.ts` | Runs background jobs: reading a photo, a callback that is due, and a quiet-line check |
 | `src/features/quiet.ts` | What Kopallo does when the line goes quiet: one check-in, then goodbye |
 | `src/features/languages.ts` | Languages a call can switch to, and the message that switches them |
+| `src/features/languageFollow.ts` | Reads the language of the learner's latest line and switches the call to follow it |
 | `src/features/callbacks.ts` | Books, cancels and places callbacks (EventBridge Scheduler, Twilio) |
 | `src/features/textBooking.ts` | Books or cancels a call from a text message |
 | `src/features/tools.ts` | The tutor's callback, study buddy, language, memory, study log, recap and report tools |
@@ -160,7 +164,7 @@ Twilio's own speech-to-text and text-to-speech time comes on top of this, and th
 | `src/shared/verify/` | Step checker, copied from the main Kopallo app (`src/lib/verify/`) |
 | `web/KopalloCallButton.tsx` | **Call Kopallo** button for the website (Twilio Voice JS SDK) |
 | `docs/SUBMISSION.md` | Devpost description, demo video script and architecture diagram |
-| `test/` | 150 tests, including a whole simulated call and a turn on a fake Groq |
+| `test/` | 171 tests, including a whole simulated call and a turn on a fake Groq |
 
 ## Commands
 

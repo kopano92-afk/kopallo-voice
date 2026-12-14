@@ -3,11 +3,11 @@ import { unseal } from "../crypto/seal";
 import type { CallState } from "../store/types";
 import { bookCallback, cancelCallback, topicKey, type BookFailure, type CallbackDeps } from "./callbacks";
 import { localToMs, sayWhen } from "./localTime";
-import { MAX_LOG_PART, addLogEntry, addNote, cleanNote, forgetNotes, getMemory, logWords } from "./memory";
+import { MAX_LOG_PART, addLogEntry, addNote, cleanNote, fitNote, forgetNotes, getMemory, logWords } from "./memory";
 import { MAX_WHAT, MAX_WHERE_WHEN, fileReport, reportStatus, spokenReference } from "./reports";
 import { lineFor, reachable, timeZoneFor } from "./reach";
 import { zoneLabel } from "./words";
-import { SWITCHABLE_LANGUAGES, choices, languageMessage, languageName } from "./languages";
+import { LANGUAGE_TIPS, SWITCHABLE_LANGUAGES, choices, languageMessage, languageName } from "./languages";
 
 export const BOOK_TOOL = "book_callback";
 export const CANCEL_TOOL = "cancel_callback";
@@ -35,16 +35,15 @@ export const FEATURE_TOOLS: Tool[] = [
   {
     name: BOOK_TOOL,
     description:
-      "Books Kopallo to phone the learner back at a day and time they chose, in their own time zone. Use only after reading the day and time back to the learner and hearing them agree. Replaces any callback they booked before.",
+      "Books Kopallo to phone the learner back at a day and time they chose, their time. Only after reading it back and hearing them agree. Replaces any earlier booking.",
     input_schema: {
       type: "object",
       properties: {
-        date: { type: "string", description: "The day, as YYYY-MM-DD, worked out from today's date in the first Kopallo note." },
-        time: { type: "string", description: "The time on a 24-hour clock, as HH:MM, for example 16:30." },
+        date: { type: "string", description: "YYYY-MM-DD, from today's date in the Kopallo notes." },
+        time: { type: "string", description: "HH:MM, 24-hour, like 16:30." },
         pick_up: {
           type: "string",
-          description:
-            'Optional: what to pick up on the callback, in a few words of maths only, for example "finish factorising question 4" or "practise for Friday\'s test on fractions". No names or personal details.',
+          description: 'Optional: what to carry on with, a few maths words, like "finish factorising question 4".',
         },
       },
       required: ["date", "time"],
@@ -54,13 +53,13 @@ export const FEATURE_TOOLS: Tool[] = [
   {
     name: LANGUAGE_TOOL,
     description:
-      "Switches the call's language, both how Kopallo hears the learner and the voice it speaks with. Use when the learner asks to talk in another language, or starts speaking one, and the first Kopallo notes say it's available. Then speak only that language until they ask to change.",
+      "Switches the call's language (hearing and voice). Use when the learner asks for another language. Then speak only that language.",
     input_schema: {
       type: "object",
       properties: {
         language: {
           type: "string",
-          description: `The language to switch to, as a code: en-US for English, ${SWITCHABLE_LANGUAGES.map((l) => `${l.code} for ${l.name}`).join(", ")}. Use "other" for any other language.`,
+          description: `en-US for English, ${SWITCHABLE_LANGUAGES.map((l) => `${l.code} for ${l.name}`).join(", ")}, or "other".`,
         },
       },
       required: ["language"],
@@ -69,18 +68,18 @@ export const FEATURE_TOOLS: Tool[] = [
   },
   {
     name: CANCEL_TOOL,
-    description: "Cancels the callback the learner booked. Use when the learner asks to cancel it.",
+    description: "Cancels the learner's booked callback.",
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
     name: REMEMBER_TOOL,
     description:
-      "Saves one mistake to practise to the learner's study log, so you can start their next call with a warm-up on it. Use only after the learner has said a clear yes to a study log, on this call or an earlier one. Write maths only: no names or personal details.",
+      "Saves one mistake to practise next call. Only after a clear yes to a study log. Write it yourself, maths only; never ask the learner for it.",
     input_schema: {
       type: "object",
       properties: {
-        mistake: { type: "string", description: 'The mistake, in a few words, for example "forgot to change the sign when moving a term".' },
-        practise: { type: "string", description: 'What to practise next time, for example "solve 3x - 5 = 10".' },
+        mistake: { type: "string", description: 'A few words, like "forgot to change the sign".' },
+        practise: { type: "string", description: 'Like "solve 3x - 5 = 10".' },
       },
       required: ["mistake", "practise"],
       additionalProperties: false,
@@ -88,18 +87,18 @@ export const FEATURE_TOOLS: Tool[] = [
   },
   {
     name: FORGET_TOOL,
-    description: "Deletes everything Kopallo keeps about this learner: the notes for next time and any booked callback. Use when the learner asks you to forget them.",
+    description: "Deletes the learner's study log, notes and booked callback. Use when they ask you to forget them.",
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
     name: RECAP_TOOL,
     description:
-      "Texts the learner a short recap when the call ends: the mistake to watch and one practice question. Use only after asking the learner and hearing a clear yes. Plain English letters, digits and maths symbols only.",
+      "Texts a short recap when the call ends. Only after a clear yes. Plain English letters, digits and maths symbols.",
     input_schema: {
       type: "object",
       properties: {
-        mistake: { type: "string", description: "The mistake to watch, in one short sentence." },
-        practice_question: { type: "string", description: 'One practice question written as text, for example "Solve 2x + 5 = 17".' },
+        mistake: { type: "string", description: "The mistake to watch, one short sentence." },
+        practice_question: { type: "string", description: 'Like "Solve 2x + 5 = 17".' },
       },
       required: ["mistake", "practice_question"],
       additionalProperties: false,
@@ -108,12 +107,12 @@ export const FEATURE_TOOLS: Tool[] = [
   {
     name: LOG_TOOL,
     description:
-      "Adds one line to the learner's study log: a topic you worked on together and how it went. Use when you finish a topic, only after the learner has said a clear yes to a study log, on this call or an earlier one. Say that you're logging it. Maths only: no names or personal details.",
+      "Adds a line to the study log: the topic and how it went. Only after a clear yes to a study log. Write it yourself from what you covered, maths only; never ask the learner for a note.",
     input_schema: {
       type: "object",
       properties: {
-        topic: { type: "string", description: 'The topic in a few words, for example "factorising quadratics".' },
-        result: { type: "string", description: 'How it went in a few words, for example "got stuck on the signs, then solved two on their own".' },
+        topic: { type: "string", description: 'Like "factorising x squared plus 5x plus 6".' },
+        result: { type: "string", description: 'Like "first tried (x+1)(x+6), then got (x+2)(x+3)".' },
       },
       required: ["topic", "result"],
       additionalProperties: false,
@@ -121,20 +120,20 @@ export const FEATURE_TOOLS: Tool[] = [
   },
   {
     name: READ_LOG_TOOL,
-    description: "Reads back the learner's study log, newest first, with how long ago each line was. Use when the learner asks what they've worked on or how they're doing.",
+    description: "Reads the study log, newest first. Use when they ask what they've worked on or how they're doing.",
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
     name: REPORT_TOOL,
     description:
-      "Files an anonymous bullying report and returns its reference number. Kopallo stores no phone number, name or call ID with it. Use only after reading the report back to the learner in a sentence or two and hearing them agree to file it. Describe people by their role (\"an older boy in my grade\"), never by name, and leave out the learner's own name.",
+      "Files an anonymous bullying report and returns its reference number. Only after reading it back and hearing them agree. People by role, never by name.",
     input_schema: {
       type: "object",
       properties: {
-        what_happened: { type: "string", description: "What happened, in plain words, in a few sentences, without anyone's name." },
-        where: { type: "string", description: 'Where it happened, for example "the school toilets" or "a class WhatsApp group".' },
-        when: { type: "string", description: 'When it happened or how often, for example "every day this week" or "Monday after school".' },
-        in_danger_now: { type: "boolean", description: "True if the learner is unsafe or hurt right now, or afraid to go home or to school." },
+        what_happened: { type: "string", description: "A few plain sentences, no names." },
+        where: { type: "string", description: 'Like "the school toilets".' },
+        when: { type: "string", description: 'Like "every day this week".' },
+        in_danger_now: { type: "boolean", description: "True if unsafe or hurt now, or afraid to go home or to school." },
       },
       required: ["what_happened", "where", "when", "in_danger_now"],
       additionalProperties: false,
@@ -142,11 +141,11 @@ export const FEATURE_TOOLS: Tool[] = [
   },
   {
     name: CHECK_REPORT_TOOL,
-    description: "Tells you whether an adult has read a report the learner filed, from its eight-digit reference number. It says nothing else about the report.",
+    description: "Says whether an adult has read a filed report, from its eight-digit reference.",
     input_schema: {
       type: "object",
       properties: {
-        reference: { type: "string", description: "The eight digits the learner reads out, for example 48273105." },
+        reference: { type: "string", description: "Eight digits, like 48273105." },
       },
       required: ["reference"],
       additionalProperties: false,
@@ -169,6 +168,15 @@ const MAX_RECAP_PART = 120;
 
 function field(input: unknown, name: string): unknown {
   return input && typeof input === "object" ? (input as Record<string, unknown>)[name] : undefined;
+}
+
+/** The first of several possible field names that has text. */
+function firstField(input: unknown, names: string[]): unknown {
+  for (const n of names) {
+    const v = field(input, n);
+    if (typeof v === "string" && v.trim()) return v;
+  }
+  return undefined;
 }
 
 function plainText(value: unknown, max: number): string | null {
@@ -237,11 +245,12 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
       }
       case REMEMBER_TOOL: {
         if (cfg.memoryDays === 0 || !state.callerKey || !onPhone(state)) return NOT_AVAILABLE;
-        const mistake = cleanNote(field(input, "mistake"), 100);
-        const practise = cleanNote(field(input, "practise"), 100);
+        const mistake = fitNote(firstField(input, ["mistake", "note", "summary"]), 100);
+        const practise = fitNote(firstField(input, ["practise", "practice", "practice_question"]), 100) ?? (mistake ? "a similar question" : null);
         if (!mistake || !practise) {
           return {
-            content: "INVALID_INPUT: give mistake and practise as short maths notes, each under 100 characters, with no names, addresses or long numbers.",
+            content:
+              "INVALID_INPUT: give mistake and practise as short maths notes with no names, addresses or long numbers. Write them yourself from the call and try again now; never ask the learner for a note.",
             isError: true,
           };
         }
@@ -274,11 +283,12 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
       }
       case LOG_TOOL: {
         if (cfg.memoryDays === 0 || !state.callerKey || !onPhone(state)) return NOT_AVAILABLE;
-        const topic = cleanNote(field(input, "topic"), MAX_LOG_PART);
-        const result = cleanNote(field(input, "result"), MAX_LOG_PART);
+        // Small models name the fields differently or give one summary; save it rather than fail.
+        const topic = fitNote(firstField(input, ["topic", "summary", "note", "what_we_did"]), MAX_LOG_PART);
+        const result = fitNote(firstField(input, ["result", "how_it_went", "outcome", "mistakes"]), MAX_LOG_PART) ?? (topic ? "worked through it together" : null);
         if (!topic || !result) {
           return {
-            content: `INVALID_INPUT: give topic and result as short maths notes, each under ${MAX_LOG_PART} characters, with no names, addresses or long numbers.`,
+            content: `INVALID_INPUT: give topic and result as short maths notes (under ${MAX_LOG_PART} characters each) with no names, addresses or long numbers. Write them yourself from what you covered and try again now; never ask the learner for a note.`,
             isError: true,
           };
         }
@@ -370,7 +380,7 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
           content:
             target === cfg.language
               ? "Switched back to English. Speak English from now on."
-              : `Switched to ${name}. From now on, speak only ${name}, in short, simple sentences a learner understands. Keep maths terms that have no everyday word in ${name} in English, and say numbers clearly. If the learner asks for English, switch back.`,
+              : `Switched to ${name}. From now on, speak only ${name}, in short, simple sentences a learner understands. Keep maths terms that have no everyday word in ${name} in English, and say numbers clearly. ${LANGUAGE_TIPS[target] ?? ""}`.trim(),
         };
       }
       default:

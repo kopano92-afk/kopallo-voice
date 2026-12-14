@@ -45,7 +45,7 @@ You call Kopallo and read your working out loud, line by line ("two x plus three
 - **Tools the AI calls**: `check_working` (exact maths), `book_callback` (with a study-buddy topic), `switch_language`, the study log, recap texts, and anonymous reports.
 - **Silence handling**: Twilio sends nothing while a caller is quiet, so Kopallo runs its own timer as a short background job that checks the call every 2 seconds and stops as soon as the learner speaks.
 - **Speed**: every reply logs how long the caller waited for the first words, with none of the words, so we can watch latency in CloudWatch without storing what children say.
-- 150 automated tests, including whole simulated calls.
+- 171 automated tests, including whole simulated calls.
 
 ### Challenges we ran into
 

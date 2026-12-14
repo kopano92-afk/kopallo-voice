@@ -46,13 +46,19 @@ export interface ChainDeps {
   firstByteMs: number;
   /** Messages kept from a long call for Groq and OpenRouter. */
   historyMessages: number;
+  /** Most milliseconds a reply may wait for a rate-limited route to free up. 0 never waits. */
+  rateWaitMs: number;
+  /** Most tokens a Groq or OpenRouter reply may use (free limits count them per minute). */
+  compatMaxTokens: number;
+  sleep(ms: number): Promise<void>;
 }
 
 /** Seconds a route rests after a failure, by kind. 0 means try it again next time. */
 function restSeconds(e: RouteError): number {
   switch (e.kind) {
     case "rate":
-      return Math.min(Math.max(e.retryAfterSec ?? 30, 5), 600);
+      // Groq says how long until its per-minute token count frees up, often a few seconds.
+      return Math.min(Math.max(e.retryAfterSec ?? 20, 1), 600);
     case "too-large":
       return 60;
     case "auth":
@@ -143,33 +149,63 @@ export class AiChain {
     return route.provider === "bedrock" ? this.deps.bedrock !== null : Boolean(this.deps.compat[route.provider]);
   }
 
-  /** The tutor's streaming call, across routes. */
+  /** The soonest time (ms) a resting route with a backend is free again, or null. */
+  private soonestFree(routes: AiRoute[]): number | null {
+    let soonest: number | null = null;
+    for (const route of routes) {
+      if (!this.hasBackend(route)) continue;
+      const until = this.resting.get(routeName(route));
+      if (until && until > this.deps.now() && (soonest === null || until < soonest)) soonest = until;
+    }
+    return soonest;
+  }
+
+  /**
+   * The tutor's streaming call, across routes. When every route is busy
+   * with a per-minute limit and nothing has been said yet, it waits for the
+   * soonest one to free up (at most `rateWaitMs` in all) and tries again,
+   * instead of telling the learner it lost its train of thought.
+   * `onWait` is called once, before the first wait, so the caller can say
+   * "one moment" instead of leaving silence.
+   */
   stream(routes: AiRoute[]): StreamFn {
-    return async (params, onText, signal) => {
+    return async (params, onText, signal, onWait) => {
       let tried = 0;
-      for (const route of routes) {
-        if (signal.aborted) break;
-        if (!this.hasBackend(route) || !(await this.available(route))) continue;
-        let spoke = false;
-        const say = (d: string) => {
-          spoke = true;
-          onText(d);
-        };
-        try {
-          const message = await this.streamOne(route, params, say, signal);
-          if (tried > 0) this.deps.log("ai_route_used", { route: routeName(route), after: tried });
-          return message;
-        } catch (err) {
-          if (signal.aborted) throw err;
-          const e = asRouteError(err);
-          await this.failed(route, e);
-          // Once words are out, another model starting afresh would repeat or contradict them.
-          if (spoke || e.spoke) throw new AiStreamBroken();
-          tried++;
+      const giveUpAt = this.deps.now() + this.deps.rateWaitMs;
+      let waited = false;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        for (const route of routes) {
+          if (signal.aborted) break;
+          if (!this.hasBackend(route) || !(await this.available(route))) continue;
+          let spoke = false;
+          const say = (d: string) => {
+            spoke = true;
+            onText(d);
+          };
+          try {
+            const message = await this.streamOne(route, params, say, signal);
+            if (tried > 0 || waited) this.deps.log("ai_route_used", { route: routeName(route), after: tried, ...(waited ? { waited } : {}) });
+            return message;
+          } catch (err) {
+            if (signal.aborted) throw err;
+            const e = asRouteError(err);
+            await this.failed(route, e);
+            // Once words are out, another model starting afresh would repeat or contradict them.
+            if (spoke || e.spoke) throw new AiStreamBroken();
+            tried++;
+          }
         }
+        if (signal.aborted) break;
+        const free = this.soonestFree(routes);
+        if (free === null || free > giveUpAt) break;
+        if (!waited) onWait?.();
+        waited = true;
+        const ms = Math.max(50, free - this.deps.now() + 100);
+        this.deps.log("ai_rate_wait", { ms });
+        await abortableSleep(this.deps.sleep, ms, signal);
       }
       if (signal.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
-      this.deps.log("ai_all_failed", { tried });
+      this.deps.log("ai_all_failed", { tried, ...(waited ? { waited } : {}) });
       throw new AiUnavailable();
     };
   }
@@ -184,7 +220,7 @@ export class AiChain {
       return this.deps.bedrock!.stream({ ...params, model: route.model }, onText, signal);
     }
     const provider = this.deps.compat[route.provider]!;
-    const body = toChatRequest(provider, route.model, params, this.deps.historyMessages);
+    const body = toChatRequest(provider, route.model, { ...params, max_tokens: Math.min(params.max_tokens, this.deps.compatMaxTokens) }, this.deps.historyMessages);
     const result = await streamChat(provider, body, onText, signal, {
       firstByteMs: this.deps.firstByteMs,
       totalMs: 45_000,
@@ -217,6 +253,21 @@ export class AiChain {
     }
     this.deps.log("ai_all_failed", { job: job.name, tried });
     throw new AiUnavailable();
+  }
+}
+
+/** Sleeps, but wakes early (and quietly) when the turn is cancelled. */
+async function abortableSleep(sleep: (ms: number) => Promise<void>, ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
+  let onAbort: () => void = () => undefined;
+  const aborted = new Promise<void>((resolve) => {
+    onAbort = resolve;
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    await Promise.race([sleep(ms), aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
   }
 }
 

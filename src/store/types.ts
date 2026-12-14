@@ -61,6 +61,11 @@ export interface CallStore {
   getCall(connectionId: string): Promise<CallState | null>;
   /** Adds text for the next turn and makes `turnId` the one that should answer. */
   enqueue(connectionId: string, text: string, turnId: string): Promise<boolean>;
+  /**
+   * Like enqueue, but only while `expectedActive` is still the active turn
+   * (nothing new from the learner since). False if the call has gone or moved on.
+   */
+  enqueueIfActive(connectionId: string, text: string, turnId: string, expectedActive: string): Promise<boolean>;
   /** Cancels whatever turn is speaking and remembers what the caller heard. */
   markInterrupted(connectionId: string, heard: string, marker: string): Promise<void>;
   acquire(connectionId: string, turnId: string, now: number): Promise<AcquireResult>;

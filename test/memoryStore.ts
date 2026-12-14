@@ -59,6 +59,13 @@ export class MemoryStore implements CallStore {
     c.activeTurn = turnId;
     return true;
   }
+  async enqueueIfActive(connectionId: string, text: string, turnId: string, expectedActive: string) {
+    const c = this.calls.get(connectionId);
+    if (!c || c.activeTurn !== expectedActive) return false;
+    c.pending.push(text);
+    c.activeTurn = turnId;
+    return true;
+  }
   async markInterrupted(connectionId: string, heard: string, marker: string) {
     const c = this.calls.get(connectionId);
     if (!c) return;

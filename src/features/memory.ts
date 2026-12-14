@@ -44,6 +44,22 @@ export function cleanNote(value: unknown, max = MAX_NOTE_LENGTH): string | null 
   return t;
 }
 
+/**
+ * Like cleanNote, but a note that is a little long is cut at a word (up to
+ * twice `max`), so a save after the learner said yes doesn't fail on length.
+ * The same checks for addresses and long numbers apply.
+ */
+export function fitNote(value: unknown, max: number): string | null {
+  if (typeof value !== "string") return null;
+  let t = value.replace(/\s+/g, " ").trim();
+  if (!t || t.length > max * 2) return null;
+  if (t.length > max) {
+    const cut = t.lastIndexOf(" ", max - 3);
+    t = `${t.slice(0, cut > max / 2 ? cut : max - 3).replace(/[\s,;:.-]+$/, "")}...`;
+  }
+  return cleanNote(t, max);
+}
+
 function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((n): n is string => typeof n === "string") : [];
 }

@@ -86,6 +86,9 @@ function chainDeps(over: Partial<ChainDeps> = {}): ChainDeps & { logs: { event: 
     dailyCaps: { groq: 900, openrouter: 45, bedrock: 0 },
     firstByteMs: 2000,
     historyMessages: 24,
+    rateWaitMs: 0,
+    compatMaxTokens: 1000,
+    sleep: async () => undefined,
     logs,
     ...over,
   };

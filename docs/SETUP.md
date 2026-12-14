@@ -49,6 +49,9 @@ Keep a notes file open: you'll copy a few values (URLs, IDs) from one step into 
 5. **Stage name**: `prod`. Click **Next** → **Create and deploy**.
 6. Open **Stages** → **prod**. Copy the **WebSocket URL** (starts with `wss://`, ends with `/prod`). This is `WS_URL`.
 7. On the API's main page, note the **API ID** (about 10 letters and numbers). You need it in step 5.
+8. **Check that the Lambda lets all three routes in.** The console wizard sometimes adds the Lambda permission for `$connect` and `$disconnect` only. Without the `$default` one, the call connects and then nothing the caller says reaches Kopallo. Open Lambda → `kopallo-voice` → **Configuration** → **Permissions** → **Resource-based policy statements**. You need a statement whose source ARN ends in `/$default` (or `/*`). If it isn't there: **Add permissions** → **AWS service** → service **API Gateway**, **Statement ID** `kopallo-ws-default`, **Source ARN** `arn:aws:execute-api:us-east-1:ACCOUNT_ID:API_ID/*/$default` (your account number and the API ID from 7), **Action** `lambda:InvokeFunction` → **Save**.
+
+If you gave the stage another name (the console sometimes suggests `production`), use that name wherever this guide says `prod`, including the policy in step 5.
 
 ### 5. Permissions for the Lambda
 
@@ -168,6 +171,8 @@ Three more optional settings, all on by default with nothing to set:
 | `EXTRA_LANGUAGES` | `af-ZA,zu-ZA,tn-ZA` | Languages a learner can switch to mid-call. `none` keeps every call in English. |
 | `LANGUAGE_VOICE` | `ygiXC2Oa1BiHksD3WkJZ-v4` | The ElevenLabs voice for those languages. |
 | `QUIET_SECONDS` | `20` | Seconds of silence before Kopallo checks in; twice that again and it says goodbye. `0` turns it off. |
+| `AI_RATE_WAIT_SECONDS` | `8` | When every free model is at its per-minute limit, how long Kopallo waits for one to free up (saying "One moment" once) before it says sorry. `0` never waits. Up to `20`. |
+| `AI_MAX_TOKENS` | `1000` | Most tokens a free model may write in one reply. Lower uses less of Groq's tokens-a-minute limit. |
 
 The quiet check needs the Lambda timeout of 2 minutes from step 2. While a call is quiet, one extra Lambda run waits in the background and looks at the call every 2 seconds; it stops as soon as the learner speaks. New AWS accounts can have a low limit on Lambda runs at once: Lambda → **Dashboard** → **Account-level concurrency**. If it shows 10, ask for more in **Service Quotas** → **AWS Lambda** → **Concurrent executions** (free), or set `QUIET_SECONDS` to `0` for the demo.
 
@@ -396,6 +401,11 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | Greeting plays, then silence, or "sorry" every time | Look for `ai_all_failed` and the `ai_route_failed` lines just before it. |
 | `ai_route_failed` with `kind` `auth` (and `ai_auth_failed`) | The key is wrong or was deleted: create a new one (6a, 6b). That route rests 10 minutes. |
 | `ai_route_failed` with `kind` `rate` | A free limit was reached; Kopallo moved to the next route. Many in a row means you need another route or a paid plan. |
+| `ai_rate_wait` | Every route was at its limit, so Kopallo said "One moment" and waited the `ms` shown for one to free up. Often this means it's worth adding a free OpenRouter key (6b) as a second provider. |
+| `ai_all_failed` right after `ai_rate_wait` | No route freed up within `AI_RATE_WAIT_SECONDS`. Add OpenRouter (6b), or wait a minute between test calls. |
+| The call connects and the greeting plays, but nothing the caller says gets an answer, and no `turn_` lines appear | The Lambda permission for the `$default` route is missing (step 4, item 8). |
+| `language_followed` | The learner spoke another language and Kopallo switched the call to it, shown as `from` and `to`. |
+| `language_follow_failed` | Kopallo couldn't read or switch the call's language; it answered in the old one. Check the `relay_error` or `language_switch_failed` line near it. |
 | `ai_route_failed` with `kind` `no-model` on OpenRouter | No free model met the privacy and tool requirements just then. Groq answers instead. |
 | `ai_route_failed` with `kind` `bad-request` | The model refused the request's shape (often a tool schema). Try another model in `AI_ROUTES`. |
 | `ai_route_capped` | That route's daily cap was reached (`GROQ_DAILY_CAP`, `OPENROUTER_DAILY_CAP`). |

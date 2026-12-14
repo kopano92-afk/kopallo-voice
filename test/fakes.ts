@@ -30,6 +30,8 @@ export function testConfig(over: Partial<Config> = {}): Config {
     bedrockDailyCap: 0,
     aiFirstTokenMs: 7000,
     aiHistoryMessages: 24,
+    aiRateWaitSeconds: 0,
+    aiMaxTokens: 1000,
     effort: "low",
     thinking: "adaptive",
     eagerToolStreaming: true,

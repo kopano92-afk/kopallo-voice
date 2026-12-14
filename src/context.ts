@@ -8,6 +8,7 @@ import { readBookingText, type BookingRequest } from "./tutor/bookingReader";
 import { callbackEndpoint, config, type Config } from "./config";
 import { DynamoCallStore } from "./store/dynamo";
 import type { CallStore } from "./store/types";
+import { makeLanguageFollower } from "./features/languageFollow";
 import { AiChain } from "./ai/chain";
 import { groqProvider, openRouterProvider } from "./ai/openaiCompat";
 import { bedrockBackend } from "./tutor/claude";
@@ -80,6 +81,9 @@ export function appContext(): AppContext {
     dailyCaps: { groq: cfg.groqDailyCap, openrouter: cfg.openrouterDailyCap, bedrock: cfg.bedrockDailyCap },
     firstByteMs: cfg.aiFirstTokenMs,
     historyMessages: cfg.aiHistoryMessages,
+    rateWaitMs: cfg.aiRateWaitSeconds * 1000,
+    compatMaxTokens: cfg.aiMaxTokens,
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   });
   const askJson = (job: Parameters<AiChain["json"]>[1]) => ai.json(cfg.aiVisionRoutes, job);
   const ports: Ports = {
@@ -136,6 +140,7 @@ export function appContext(): AppContext {
     },
   };
   const send = makeSender(callbackEndpoint(cfg.wsUrl));
+  const tools = makeToolRunner({ cfg, store, ports, now: () => Date.now(), newId, log, send });
   cached = {
     cfg,
     store,
@@ -154,7 +159,8 @@ export function appContext(): AppContext {
       now: () => Date.now(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       log,
-      tools: makeToolRunner({ cfg, store, ports, now: () => Date.now(), newId, log, send }),
+      tools,
+      followLanguage: makeLanguageFollower({ cfg, store, tools, now: () => Date.now(), log }),
     },
     async startJob(job) {
       if (!cfg.functionName) throw new Error("AWS_LAMBDA_FUNCTION_NAME is not set");

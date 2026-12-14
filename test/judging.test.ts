@@ -274,6 +274,9 @@ describe("when the line goes quiet", () => {
     expect(await runQuiet(t.ctx, job)).toBe("spoke");
     expect(t.sent).toHaveLength(0);
 
+    // The learner's turn answers "hello?" (taking it off the queue) before the next wait.
+    expect((await t.store.acquire("c1", "t-spoke", Date.now())).status).toBe("acquired");
+    await t.store.release("c1", "t-spoke", {});
     const quiet = { ...job, marker: "t-spoke" };
     expect(await runQuiet(t.ctx, quiet)).toBe("checked-in");
     expect(spoken(t.sent).map((f) => f.token).join("")).toBe("Take your time, I'm here.");

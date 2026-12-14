@@ -12,6 +12,8 @@ import { CHECK_TOOL_NAME, SYSTEM_PROMPT, checkTool, readToolLines, runCheck } fr
 import { SpeechChunker } from "./speech";
 import { cueNote, earlierLearnerLines, readCues } from "./cues";
 import { FEATURE_TOOLS, FEATURE_TOOL_NAMES, type ToolRunner } from "../features/tools";
+import type { LanguageFollower } from "../features/languageFollow";
+import { cleanReply, stripSelfTalk } from "./selfTalk";
 
 /**
  * Streams one Claude reply. `onText` gets each piece of visible text as it
@@ -21,6 +23,8 @@ export type StreamFn = (
   params: MessageCreateParamsNonStreaming,
   onText: (delta: string) => void,
   signal: AbortSignal,
+  /** Called once if the reply has to wait for a busy AI to free up, before any words. */
+  onWait?: () => void,
 ) => Promise<Message>;
 
 export interface TurnSettings {
@@ -51,6 +55,8 @@ export interface TurnDeps {
   log(event: string, detail?: Record<string, unknown>): void;
   /** Runs callback, memory and recap tools. Without it those tools answer that they aren't available. */
   tools?: ToolRunner;
+  /** Switches the call to the learner's language before a reply and says which language to use. */
+  followLanguage?: LanguageFollower;
 }
 
 export type TurnOutcome = "answered" | "superseded" | "gone" | "busy" | "empty" | "refused" | "error" | "ended";
@@ -65,6 +71,29 @@ const WATCH_MS = 400;
 
 export const FALLBACK_REFUSAL = "Sorry, I can't help with that one. Let's get back to your maths.";
 export const FALLBACK_ERROR = "Sorry, I lost my train of thought there. Could you say that again?";
+
+/**
+ * Said when the AI is busy for a few seconds (a free per-minute limit) so the
+ * learner hears that Kopallo is still there, in the call's language.
+ */
+export const HOLD_WORDS: Record<string, string> = {
+  "af-ZA": "Net 'n oomblik. ",
+  "zu-ZA": "Ngicela umzuzwana. ",
+  "tn-ZA": "Ema motsotso. ",
+};
+export const HOLD_DEFAULT = "One moment. ";
+
+/** Every note about a quiet line starts with this, so a turn that also has the learner's words can drop it. */
+export const QUIET_NOTE_HEAD = "(Kopallo note, quiet line, not said by the learner:";
+
+export function isQuietNote(text: string): boolean {
+  return text.trimStart().startsWith(QUIET_NOTE_HEAD);
+}
+
+/** What the learner said in this turn's pending entries, without Kopallo's notes. */
+export function learnerWords(pending: string[]): string {
+  return pending.filter((p) => !p.trimStart().startsWith("(")).join(" ");
+}
 
 /**
  * Said while a tool runs when Claude didn't say what it was doing first, so
@@ -109,7 +138,9 @@ export function buildUserText(state: Pick<CallState, "carry" | "heardNote" | "pe
       `(Kopallo note, not said by the learner: the learner started speaking while you were talking, so they only heard this much of your last reply: "${quote(state.heardNote)}")`,
     );
   }
-  for (const p of state.pending) if (p.trim()) parts.push(p.trim());
+  // A quiet-line note that arrived together with the learner's words is out of date: answer the words.
+  const spoke = learnerWords(state.pending).trim() !== "";
+  for (const p of state.pending) if (p.trim() && !(spoke && isQuietNote(p))) parts.push(p.trim());
   return parts.join("\n").slice(0, MAX_USER_TEXT);
 }
 
@@ -241,14 +272,28 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
   }
 
   const messages: MessageParam[] = [...state.history, { role: "user", content: [{ type: "text", text: userText }] }];
-  let cue: RequestCue | null = null;
+  // Notes for this request only (never stored): the call's language and a mood hint.
+  const said = learnerWords(state.pending);
+  const notes: string[] = [];
+  let language: string | null = null;
+  if (deps.followLanguage) {
+    try {
+      const lang = await deps.followLanguage(connectionId, state, said);
+      if (lang) {
+        language = lang.language;
+        notes.push(lang.note);
+      }
+    } catch (err) {
+      deps.log("language_follow_failed", { connectionId, error: err instanceof Error ? err.name : "unknown" });
+    }
+  }
   if (settings.moodCues) {
     const before = earlierLearnerLines(state.history);
     // Only the learner's own words: Kopallo's notes (a photo, a quiet line) are left out.
-    const said = state.pending.filter((p) => !p.trimStart().startsWith("(")).join(" ");
     const note = cueNote(readCues(said, before), before);
-    if (note) cue = { index: state.history.length, text: note };
+    if (note) notes.push(note);
   }
+  const cue: RequestCue | null = notes.length ? { index: state.history.length, text: notes.join("\n") } : null;
   const controller = new AbortController();
   const chunker = new SpeechChunker();
   let superseded = false;
@@ -261,6 +306,7 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
   let firstWordsAt: number | null = null;
   let aiFirstTextMs: number | null = null;
   let rounds = 0;
+  let held = false;
 
   const stop = (why: "superseded" | "gone") => {
     if (why === "superseded") superseded = true;
@@ -308,11 +354,19 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
         (delta) => {
           if (round === 0 && aiFirstTextMs === null && delta.trim()) aiFirstTextMs = deps.now() - askedAt;
           for (const phrase of chunker.push(delta)) {
-            speak(phrase, false);
+            const clean = stripSelfTalk(phrase);
+            if (!clean.trim()) continue;
+            speak(clean, false);
             roundSpoke = true;
           }
         },
         controller.signal,
+        () => {
+          // The AI is busy for a moment: say so once, rather than leave silence.
+          if (held || spoken.trim() || roundSpoke) return;
+          held = true;
+          speak((language && HOLD_WORDS[language]) || HOLD_DEFAULT, false);
+        },
       );
 
       if (message.stop_reason === "refusal") {
@@ -326,12 +380,12 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
         deps.log("turn_tool_input_cut_off", { connectionId });
         break;
       }
-      messages.push({ role: "assistant", content: message.content });
+      messages.push({ role: "assistant", content: cleanReply(message.content) });
       if (message.stop_reason === "tool_use" && hasToolUse) {
         // The words before a tool call ("I'm booking that now") go out before
         // the tool runs, not after; with no words, a short line says what's happening.
-        const before = chunker.flush();
-        if (before) speak(/\s$/.test(before) ? before : `${before} `, false);
+        const before = stripSelfTalk(chunker.flush() ?? "");
+        if (before.trim()) speak(/\s$/.test(before) ? before : `${before} `, false);
         else if (!roundSpoke) {
           speak(workingPhrase(message.content.flatMap((b) => (b.type === "tool_use" ? [b.name] : []))), false);
         }
@@ -353,7 +407,7 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
 
   if (!superseded && !gone) {
     if (outcome === "answered") {
-      speak(chunker.flush() ?? "", true);
+      speak(stripSelfTalk(chunker.flush() ?? ""), true);
     } else {
       chunker.flush();
       speak(outcome === "refused" ? FALLBACK_REFUSAL : FALLBACK_ERROR, true);
@@ -377,11 +431,16 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
   }
 
   if (superseded) {
-    const said = spoken.trim()
+    // A quiet-line check-in that the learner talked over needs no follow-up: their words are answered next.
+    if (!state.carry && !state.heardNote && state.pending.length > 0 && state.pending.every(isQuietNote)) {
+      await store.release(connectionId, turnId, {});
+      return "superseded";
+    }
+    const saidSoFar = spoken.trim()
       ? `You had started answering and had said: "${quote(spoken)}".`
       : "You had not said anything yet.";
     await store.release(connectionId, turnId, {
-      carry: `(Kopallo note, not said by the learner: before your last reply finished, the learner said more. Your reply was to this:\n${quote(userText)}\n${said} Answer what comes next, using the earlier words only if they still matter.)`,
+      carry: `(Kopallo note, not said by the learner: before your last reply finished, the learner said more. Your reply was to this:\n${quote(userText)}\n${saidSoFar} Answer what comes next, using the earlier words only if they still matter.)`,
     });
     return "superseded";
   }

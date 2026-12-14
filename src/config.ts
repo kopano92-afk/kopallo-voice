@@ -39,6 +39,10 @@ export interface Config {
   aiFirstTokenMs: number;
   /** Recent messages of a long call sent to Groq and OpenRouter (the call's first note always goes). */
   aiHistoryMessages: number;
+  /** Most seconds a reply waits for a rate-limited AI to free up before saying sorry. */
+  aiRateWaitSeconds: number;
+  /** Most tokens one Groq or OpenRouter reply may use. */
+  aiMaxTokens: number;
   effort: "low" | "medium" | "high";
   thinking: "adaptive" | "disabled";
   eagerToolStreaming: boolean;
@@ -304,7 +308,9 @@ export function loadConfig(): Config {
     openrouterDailyCap: int("OPENROUTER_DAILY_CAP", 45, 0, 1_000_000),
     bedrockDailyCap: int("BEDROCK_DAILY_CAP", 0, 0, 1_000_000),
     aiFirstTokenMs: int("AI_FIRST_TOKEN_MS", 7000, 1000, 30000),
-    aiHistoryMessages: int("AI_HISTORY_MESSAGES", 24, 4, 200),
+    aiHistoryMessages: int("AI_HISTORY_MESSAGES", 12, 4, 200),
+    aiRateWaitSeconds: int("AI_RATE_WAIT_SECONDS", 8, 0, 20),
+    aiMaxTokens: int("AI_MAX_TOKENS", 1000, 256, 4096),
     effort: oneOf("CLAUDE_EFFORT", ["low", "medium", "high"] as const, "low"),
     thinking: oneOf("CLAUDE_THINKING", ["adaptive", "disabled"] as const, "adaptive"),
     eagerToolStreaming: (optional("EAGER_TOOL_STREAMING") ?? "true") === "true",

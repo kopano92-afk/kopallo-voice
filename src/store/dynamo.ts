@@ -133,6 +133,27 @@ export class DynamoCallStore implements CallStore {
     }
   }
 
+  async enqueueIfActive(connectionId: string, text: string, turnId: string, expectedActive: string): Promise<boolean> {
+    try {
+      await this.db.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: this.callKey(connectionId),
+          UpdateExpression: "SET pending = list_append(if_not_exists(pending, :empty), :p), activeTurn = :t",
+          // An empty marker (the greeting) also matches a call whose activeTurn was never set.
+          ConditionExpression: expectedActive
+            ? "attribute_exists(pk) AND activeTurn = :e"
+            : "attribute_exists(pk) AND (attribute_not_exists(activeTurn) OR activeTurn = :e)",
+          ExpressionAttributeValues: { ":empty": [], ":p": [text], ":t": turnId, ":e": expectedActive },
+        }),
+      );
+      return true;
+    } catch (err) {
+      if (isConditionFailure(err)) return false;
+      throw err;
+    }
+  }
+
   async markInterrupted(connectionId: string, heard: string, marker: string): Promise<void> {
     try {
       await this.db.send(

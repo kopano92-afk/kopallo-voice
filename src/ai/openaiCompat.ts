@@ -88,11 +88,27 @@ export function kindForStatus(status: number): RouteErrorKind {
   return "bad-request";
 }
 
-function retryAfter(res: Response): number | null {
-  const v = res.headers.get("retry-after");
+/** Reads a duration like "7.66s", "2m59.56s" or "450ms" (Groq's x-ratelimit-reset-* headers) as seconds. */
+export function parseResetDuration(v: string | null): number | null {
   if (!v) return null;
-  const n = Number(v);
-  return Number.isFinite(n) && n >= 0 ? Math.min(Math.ceil(n), 3600) : null;
+  const m = /^\s*(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m(?!s))?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?\s*$/.exec(v);
+  if (!m || !(m[1] || m[2] || m[3] || m[4])) return null;
+  const secs = Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0) + Number(m[4] ?? 0) / 1000;
+  return Number.isFinite(secs) ? secs : null;
+}
+
+/**
+ * Seconds to wait after a 429. Groq sends retry-after; when it doesn't, the
+ * time until the per-minute token or request count resets says the same.
+ */
+export function retryAfter(res: Response): number | null {
+  const v = res.headers.get("retry-after");
+  const n = v === null ? NaN : Number(v);
+  if (Number.isFinite(n) && n >= 0) return Math.min(Math.ceil(n), 3600);
+  // Out of requests for now: wait for those to come back. Otherwise it was the per-minute token count.
+  const outOfRequests = res.headers.get("x-ratelimit-remaining-requests")?.trim() === "0";
+  const reset = parseResetDuration(res.headers.get(outOfRequests ? "x-ratelimit-reset-requests" : "x-ratelimit-reset-tokens"));
+  return reset === null ? null : Math.min(Math.ceil(reset), 3600);
 }
 
 // ---------------------------------------------------------------- request
@@ -119,10 +135,37 @@ function hasToolResult(m: MessageParam): boolean {
   return typeof m.content !== "string" && m.content.some((b) => b.type === "tool_result");
 }
 
+const MAX_EARLIER = 800;
+
+/** The learner's own lines in the messages left out, so names and dates they gave stay known. */
+function earlierLearnerWords(dropped: MessageParam[]): string {
+  const lines: string[] = [];
+  for (const m of dropped) {
+    if (m.role !== "user" || hasToolResult(m)) continue;
+    for (const b of blocks(m.content)) {
+      if (b.type !== "text") continue;
+      // Kopallo's own notes in a message are left out; only what the learner said is kept.
+      const said = b.text
+        .split("\n")
+        .filter((l) => l.trim() && !l.trimStart().startsWith("(Kopallo note"))
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (said) lines.push(said);
+    }
+  }
+  const all = lines.join(" / ");
+  if (all.length <= MAX_EARLIER) return all;
+  const half = MAX_EARLIER / 2;
+  return `${all.slice(0, half)} ... ${all.slice(-half)}`;
+}
+
 /**
  * Free tiers count tokens per minute, so long calls send only the first
  * message (it holds the Kopallo notes for the call) and the most recent
  * `limit` messages, cut where the learner spoke so no tool result is orphaned.
+ * What the learner said in the left-out part goes in a short note, so the
+ * tutor can still answer "what's my name?" or "when is my test?".
  */
 export function trimHistory(messages: MessageParam[], limit: number): MessageParam[] {
   if (messages.length <= limit + 1 || limit < 2) return messages;
@@ -135,7 +178,11 @@ export function trimHistory(messages: MessageParam[], limit: number): MessagePar
   }
   if (start <= 1) return messages;
   const tail = messages.slice(start);
-  const first = { role: "user", content: [{ type: "text" as const, text: TRIM_NOTE }, ...blocks(tail[0].content)] } as MessageParam;
+  const earlier = earlierLearnerWords(messages.slice(1, start));
+  const note = earlier
+    ? `${TRIM_NOTE.slice(0, -1)} In those turns the learner said: "${earlier}")`
+    : TRIM_NOTE;
+  const first = { role: "user", content: [{ type: "text" as const, text: note }, ...blocks(tail[0].content)] } as MessageParam;
   return [messages[0], first, ...tail.slice(1)];
 }
 

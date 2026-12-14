@@ -1,6 +1,6 @@
 import type { AppContext, Job, QuietReason } from "../context";
 import { endSession } from "../twilio/messages";
-import { runTurn, END_QUIET } from "../tutor/turn";
+import { runTurn, END_QUIET, QUIET_NOTE_HEAD } from "../tutor/turn";
 
 /**
  * What Kopallo does when the line goes quiet. ConversationRelay sends
@@ -39,7 +39,7 @@ export function firstQuietJob(
 }
 
 function note(why: QuietReason, seconds: number): string {
-  const head = "(Kopallo note, not said by the learner:";
+  const head = QUIET_NOTE_HEAD;
   switch (why) {
     case "greeting":
       return `${head} the learner hasn't said anything for about ${seconds} seconds since your greeting. They may be shy or not sure what to say. In one short, friendly sentence, check they can hear you and ask what maths they're working on.)`;
@@ -112,7 +112,9 @@ export async function runQuiet(ctx: AppContext, job: QuietJob): Promise<QuietOut
   }
 
   const turnId = ctx.newId();
-  if (!(await ctx.store.enqueue(job.connectionId, note(job.why, ctx.cfg.quietSeconds), turnId))) return "gone";
+  // Only if the learner still hasn't said anything: a prompt that arrives in
+  // this moment must never be answered with "take your time".
+  if (!(await ctx.store.enqueueIfActive(job.connectionId, note(job.why, ctx.cfg.quietSeconds), turnId, job.marker))) return "spoke";
   const outcome = await runTurn(ctx.turn, job.connectionId, turnId);
   ctx.turn.log("quiet_check_in", { connectionId: job.connectionId, why: job.why, outcome });
   if (outcome !== "answered") return "checked-in";

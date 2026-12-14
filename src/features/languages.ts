@@ -32,6 +32,14 @@ export const SWITCHABLE_LANGUAGES: readonly SwitchableLanguage[] = [
 /** South African languages Kopallo can't speak on the line yet, so the tutor can say so honestly. */
 export const NOT_YET = ["isiXhosa", "Sesotho", "Sepedi", "Xitsonga", "Tshivenda", "isiNdebele", "siSwati"];
 
+/** A tip for speaking each language well, given with every switch and note. */
+export const LANGUAGE_TIPS: Record<string, string> = {
+  "af-ZA": "Use standard Afrikaans.",
+  "zu-ZA": "Use standard, simple isiZulu. Keep maths words like factor and equation in English if you're not sure of the isiZulu.",
+  "tn-ZA":
+    'Use standard Setswana (for example "ke a leboga", "go", "jang", "gore"), never Sesotho ("ho", "joang", "hore") or isiZulu. Keep maths words in English if you\'re not sure of the Setswana.',
+};
+
 /** The Deepgram model used for the extra languages. */
 export const LANGUAGE_SPEECH_MODEL = "nova-3-general";
 
@@ -82,7 +90,7 @@ export function languageNote(cfg: Config): string {
   if (!cfg.extraLanguages.length) {
     return "(Kopallo note, not said by the learner: this line speaks English only, so switching language isn't available.)";
   }
-  return `(Kopallo note, not said by the learner: if the learner asks to talk in ${extraNames(cfg)}, or starts speaking one of them, use switch_language, then speak only that language until they ask to change back. English is also a choice. ${list(NOT_YET)} can't be spoken on this line yet: if they ask for one of those, say so kindly and offer the languages you can speak.)`;
+  return `(Kopallo note, not said by the learner: if the learner asks to talk in ${extraNames(cfg)}, or starts speaking one of them, Kopallo switches the call to their language by itself, line by line, and tells you; you can also use switch_language when they ask. English is also a choice. ${list(NOT_YET)} can't be spoken on this line yet: if they ask for one of those, say so kindly and offer the languages you can speak.)`;
 }
 
 /** What the tool name and the greeting can say: are there languages to switch to? */
