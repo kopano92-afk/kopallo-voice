@@ -2,7 +2,7 @@ import type { Tool } from "@anthropic-ai/sdk/resources/messages";
 import { unseal } from "../crypto/seal";
 import type { CallState } from "../store/types";
 import { bookCallback, cancelCallback, topicKey, type BookFailure, type CallbackDeps } from "./callbacks";
-import { localToMs, sayWhen } from "./localTime";
+import { daysBetween, localToMs, sayWhen } from "./localTime";
 import { MAX_LOG_PART, addLogEntry, addNote, cleanNote, fitNote, forgetNotes, getMemory, logWords } from "./memory";
 import { MAX_WHAT, MAX_WHERE_WHEN, fileReport, reportStatus, spokenReference } from "./reports";
 import { lineFor, reachable, timeZoneFor } from "./reach";
@@ -10,6 +10,7 @@ import { zoneLabel } from "./words";
 import { LANGUAGE_TIPS, SWITCHABLE_LANGUAGES, choices, findLanguage, languageName } from "./languages";
 import { sendSwitch } from "./languageSwitch";
 import { teachBack } from "./teachBack";
+import { bookReminder, cancelReminder, checkedPractice, packBody, readPackInput, reminderBody, reminderTime, todayFor } from "./studyPack";
 
 export const BOOK_TOOL = "book_callback";
 export const CANCEL_TOOL = "cancel_callback";
@@ -122,12 +123,20 @@ export const FEATURE_TOOLS: Tool[] = [
   {
     name: RECAP_TOOL,
     description:
-      "Texts a short recap when the call ends. Only after a clear yes. Plain English letters, digits and maths symbols.",
+      "Texts a recap when the call ends, or with a test coming a study pack (plan, practice with answers, reminder). Only after a clear yes. Plain English and maths symbols.",
     input_schema: {
       type: "object",
       properties: {
         mistake: { type: "string", description: "The mistake to watch, one short sentence." },
         practice_question: { type: "string", description: 'Like "Solve 2x + 5 = 17".' },
+        test_date: { type: "string", description: "YYYY-MM-DD" },
+        topics: { type: "array", items: { type: "string" } },
+        practice: {
+          type: "array",
+          items: { type: "object", properties: { question: { type: "string" }, answer: { type: "string" } } },
+          description: 'Up to 4, like {"question":"Factorise x^2+7x+12","answer":"(x+3)(x+4)"}',
+        },
+        reminder: { type: "boolean" },
       },
       required: ["mistake", "practice_question"],
       additionalProperties: false,
@@ -301,6 +310,7 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
         await forgetNotes(store, state.callerKey);
         await cancelCallback(deps, state.callerKey, "booked");
         await cancelCallback(deps, state.callerKey, "missed");
+        await cancelReminder(deps, state.callerKey);
         deps.log("learner_forgotten", { connectionId });
         return { content: "Done. Kopallo no longer keeps any notes or callbacks for this learner. Confirm that to them." };
       }
@@ -315,8 +325,36 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
             isError: true,
           };
         }
-        await store.setRecap(connectionId, recapBody(mistake, question));
-        return { content: "Saved. The recap will be texted when the call ends. Tell the learner." };
+        const packed = Boolean(field(input, "test_date") || field(input, "topics") || field(input, "practice"));
+        if (!packed) {
+          await store.setRecap(connectionId, recapBody(mistake, question));
+          return { content: "Saved. The recap will be texted when the call ends. Tell the learner." };
+        }
+        const zone = zoneOf(state);
+        const today = todayFor(deps.now(), zone);
+        const pack = readPackInput(input as Record<string, unknown>, today);
+        if (typeof pack === "string") return { content: `INVALID_INPUT: ${pack}.`, isError: true };
+        const { kept, dropped } = checkedPractice(pack.practice);
+        if (pack.practice.length > 0 && kept.length === 0) {
+          return {
+            content: "INVALID_INPUT: none of the practice answers checked out with the maths checker. Fix the answers (or write each question as maths, like Factorise x^2+7x+12) and call again.",
+            isError: true,
+          };
+        }
+        await store.setRecap(connectionId, packBody(today, pack, kept, mistake, question));
+        let reminderWords = "";
+        if (pack.reminder && pack.testDate && state.callerKey) {
+          const at = reminderTime(pack.testDate, zone, deps.now());
+          const booked = at !== null && (await bookReminder(deps, { callerKey: state.callerKey, learner, dueAt: at, body: reminderBody(mistake) }));
+          reminderWords = booked
+            ? ` A reminder text is booked for ${sayWhen(at as number, zone)}. Tell them, and that texting STOP cancels it.`
+            : " The reminder text couldn't be booked: say so, kindly.";
+        }
+        deps.log("study_pack_saved", { days: pack.testDate ? daysBetween(today, pack.testDate) : 0, topics: pack.topics.length, practice: kept.length, dropped, reminder: reminderWords.startsWith(" A reminder") });
+        const droppedWords = dropped > 0 ? ` ${dropped} practice question${dropped === 1 ? "" : "s"} didn't check out with the maths checker, so ${dropped === 1 ? "it was" : "they were"} left off.` : "";
+        return {
+          content: `Saved. When the call ends Kopallo texts the study pack: a plan to the test, ${kept.length} checked practice question${kept.length === 1 ? "" : "s"} with answers.${droppedWords}${reminderWords} Tell the learner what's coming.`,
+        };
       }
       case LOG_TOOL: {
         if (cfg.memoryDays === 0 || !state.callerKey || !onPhone(state)) return NOT_AVAILABLE;

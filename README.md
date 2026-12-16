@@ -28,7 +28,8 @@ Caller ──phone or browser──▶ Twilio ──POST /voice──▶ Lambda 
 - **Study buddy**: near the end of a call Kopallo can offer "want me to call you at 4 to finish these?". At four it rings, greets them with "ready to pick up where we left off?", and opens with what they wanted to finish. It can also offer "want me to call you the evening before your test and quiz you on what tripped you up?": that call opens with "Ready for a quick quiz on what tripped you up?" and asks two or three short questions on the mistakes from this call. "Call me in 2 minutes" works too. Text CANCEL to stop it.
 - **Teach-back**: after a learner solves one, Kopallo can ask them to teach it the method out loud. It writes down each step, checks them all with the exact maths checker, names the first wrong step ("your second step, 3x = 5, is where it goes wrong") and asks them to redo only that step. If they keep a study log, the result goes in it.
 - **Memory, with a yes**: Kopallo can keep up to three short maths notes about a learner's mistakes for 30 days and open their next call with a warm-up on one. "Forget me" deletes everything at once.
-- **Recap text, with a yes**: when the call ends, Kopallo texts the mistake to watch and one practice question.
+- **Recap text or study pack, with a yes**: when the call ends, Kopallo texts the mistake to watch and one practice question. If the learner has a test coming, it offers a study pack instead and builds it during the call, saying so out loud: a day-by-day plan up to the test, a practice sheet of questions like the ones they got wrong with the answers, and a reminder text at 18:00 the evening before. The dates are worked out by code, not the AI, and every practice answer is checked with the maths checker first: an answer that doesn't check out is left off the sheet. Texting STOP cancels the reminder.
+- **Text a photo, then call**: a photo texted to the number before a call waits 30 minutes for that call. When the learner rings (or texts "call me now"), Kopallo reads the photo straight away and talks it through.
 - **Work you can hear**: like a receptionist typing while you talk, Kopallo says what it's doing as it does it ("I'm writing that in your study log now", "I'm booking that now") and only says it's done once the tool has done it. If the model goes straight to a tool without a word, Kopallo fills the gap with a short line such as "One moment, I'm filing your report." The words go out before the tool runs.
 - **Study log, with a yes**: Kopallo keeps a dated log of what the learner worked on and how it went, and reads it back in plain words on the next call ("on Thursday you got stuck on factorising"). Up to 12 entries for `MEMORY_DAYS`; "forget me" deletes it with the notes.
 - **A good listener**: if a learner says they've had a bad day, Kopallo listens first and responds kindly, then lets them choose when to start on maths. It's warm and natural, not a counsellor.
@@ -119,7 +120,7 @@ Twilio's own speech-to-text and text-to-speech time comes on top of this, and th
 ## Safety and privacy
 
 - Every Twilio webhook and the WebSocket handshake must carry a valid Twilio signature, so nobody else can drive the tutor or run up the bill.
-- Phone numbers are never stored in clear. A number becomes a keyed hash (HMAC-SHA256 with `CALLER_HASH_SECRET`) for limits, memory and matching a photo to a live call. Where Kopallo must ring or text a number back, it keeps it encrypted (AES-256-GCM) only until the callback or recap, then deletes it.
+- Phone numbers are never stored in clear. A number becomes a keyed hash (HMAC-SHA256 with `CALLER_HASH_SECRET`) for limits, memory and matching a photo to a live call. Where Kopallo must ring or text a number back, it keeps it encrypted (AES-256-GCM) only until the callback, recap or reminder, then deletes it. A photo texted before a call is kept as Twilio's media address only, for 30 minutes.
 - Callbacks and texts go only to South African cellphones and US or Canadian numbers: never landlines, premium lines or the Caribbean +1 islands, which closes the usual toll-fraud route. Daily limits cap callbacks per learner and in total.
 - Kopallo keeps notes and texts recaps only after the learner says yes on the call, and keeps no names or personal details.
 - What callers say is never logged. Logs hold ids, outcomes and error names only. AI keys live only in the Lambda's environment variables, go only in the `Authorization` header, and never appear in logs (a failed route logs only its name, the kind of failure and the HTTP status).
@@ -169,7 +170,7 @@ Twilio's own speech-to-text and text-to-speech time comes on top of this, and th
 | `src/shared/verify/` | Step checker, copied from the main Kopallo app (`src/lib/verify/`) |
 | `web/KopalloCallButton.tsx` | **Call Kopallo** button for the website (Twilio Voice JS SDK) |
 | `docs/SUBMISSION.md` | Devpost description, demo video script and architecture diagram |
-| `test/` | 194 tests, including a whole simulated call and a turn on a fake Groq |
+| `test/` | 210 tests, including a whole simulated call and a turn on a fake Groq |
 
 ## Commands
 

@@ -23,6 +23,8 @@ export type Job =
   | { kind: "photo-limit"; connectionId: string }
   /** Started by EventBridge Scheduler when a callback is due. */
   | { kind: "callback"; id: string }
+  /** Started by EventBridge Scheduler: the study pack's reminder text the evening before a test. */
+  | { kind: "reminder"; id: string }
   /**
    * Waits, then checks in if the line has gone quiet. `marker` is the call's
    * active turn when the wait began ("" before the learner first speaks);

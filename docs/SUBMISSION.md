@@ -34,6 +34,7 @@ You call Kopallo and read your working out loud, line by line ("two x plus three
 - **Does work you can hear**, like a receptionist: "I'm writing that in your study log now", "Done, I'll call you at four".
 - **Is your study buddy.** "Want me to call you at 4 to finish these?" At four it rings you, and opens with what you wanted to finish. Or "want me to call you the evening before your test?": that call quizzes you on exactly what you got wrong. Text CANCEL to stop it.
 - **Follows you when you mix languages.** Say "ngicela ungichazele how do I factorise lokhu" and it keeps listening in English and isiZulu at once, and answers the way you talk.
+- **Does the work, not just the talking.** With a test coming, it builds you a study pack on the call ("I'm putting your study pack together now"): a day-by-day plan up to the test, practice questions like the ones you got wrong with checked answers, and a reminder text the evening before.
 - **Lets you teach it back.** Explain your method step by step and it checks every step, names the exact step that went wrong, and asks you to redo just that step.
 - **Remembers, with your yes.** A study log of what you worked on, so the next call starts with a quick warm-up. "Forget me" deletes everything.
 - **Reads the room.** If you say you've had a bad day, sound frustrated, go quiet or the line breaks up, it responds like a kind person would: it listens, checks in, asks you to repeat, or says goodbye if the phone was left on the desk.
@@ -47,7 +48,7 @@ You call Kopallo and read your working out loud, line by line ("two x plus three
 - **Tools the AI calls**: `check_working` (exact maths), `teach_back` (checks a method explained aloud), `book_callback` (with a study-buddy topic or a quiz), `switch_language` (with a mixed-language mode), the study log, recap texts, and anonymous reports.
 - **Silence handling**: Twilio sends nothing while a caller is quiet, so Kopallo runs its own timer as a short background job that checks the call every 2 seconds and stops as soon as the learner speaks.
 - **Speed**: every reply logs how long the caller waited for the first words, with none of the words, so we can watch latency in CloudWatch without storing what children say.
-- 194 automated tests, including whole simulated calls.
+- 210 automated tests, including whole simulated calls.
 
 ### Challenges we ran into
 

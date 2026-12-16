@@ -3,6 +3,7 @@ import { callerKey, dayKey, endOfDayPlus } from "../callerKey";
 import { bookCallback, cancelCallback, type BookFailure, type BookResult } from "./callbacks";
 import { localToMs, nowWords, sayWhen } from "./localTime";
 import { callbacksOn, lineFor, reachable, timeZoneFor } from "./reach";
+import { cancelReminder } from "./studyPack";
 import { zoneLabel } from "./words";
 
 /**
@@ -55,7 +56,10 @@ export async function answerText(ctx: AppContext, from: string, to: string, body
   const word = body.trim().toLowerCase().replace(/[.!]+$/, "");
 
   if (TWILIO_WORDS.has(word)) {
-    if (OPT_OUT.has(word)) await cancelCallback(deps, key, "booked");
+    if (OPT_OUT.has(word)) {
+      await cancelCallback(deps, key, "booked");
+      await cancelReminder(deps, key);
+    }
     return null;
   }
 

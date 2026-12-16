@@ -2,6 +2,7 @@ import type { AppContext, Job } from "../context";
 import { runCheck } from "../tutor/prompt";
 import { runTurn, type TurnOutcome } from "../tutor/turn";
 import { runCallback } from "../features/callbacks";
+import { runReminder } from "../features/studyPack";
 import { MAX_WAIT_MS, runQuiet } from "../features/quiet";
 import type { PhotoReading } from "../tutor/vision";
 
@@ -20,8 +21,8 @@ export function photoNote(lines: string[]): string {
 export function parseJob(value: unknown): Job | null {
   if (!value || typeof value !== "object") return null;
   const j = value as Record<string, unknown>;
-  if (j.kind === "callback") {
-    return typeof j.id === "string" && /^[A-Za-z0-9-]{1,64}$/.test(j.id) ? { kind: "callback", id: j.id } : null;
+  if (j.kind === "callback" || j.kind === "reminder") {
+    return typeof j.id === "string" && /^[A-Za-z0-9-]{1,64}$/.test(j.id) ? { kind: j.kind, id: j.id } : null;
   }
   if (typeof j.connectionId !== "string" || !j.connectionId || j.connectionId.length > 128) return null;
   if (j.kind === "photo-limit") return { kind: "photo-limit", connectionId: j.connectionId };
@@ -70,10 +71,17 @@ export async function talkThroughPhoto(
   return outcome;
 }
 
-/** Runs an asynchronous job: a photo from POST /sms, a callback that is due, or a quiet-line check. */
+/** Runs an asynchronous job: a photo from POST /sms, a callback or reminder text that is due, or a quiet-line check. */
 export async function runJob(ctx: AppContext, job: Job): Promise<void> {
   if (job.kind === "callback") {
     await runCallback(
+      { cfg: ctx.cfg, store: ctx.store, ports: ctx.ports, now: ctx.turn.now, newId: ctx.newId, log: ctx.turn.log },
+      job.id,
+    );
+    return;
+  }
+  if (job.kind === "reminder") {
+    await runReminder(
       { cfg: ctx.cfg, store: ctx.store, ports: ctx.ports, now: ctx.turn.now, newId: ctx.newId, log: ctx.turn.log },
       job.id,
     );

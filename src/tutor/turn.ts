@@ -108,7 +108,7 @@ const WORKING_WORDS: Record<string, string> = {
   add_to_study_log: "I'm adding that to your study log.",
   read_study_log: "Let me pull up your study log.",
   forget_me: "One moment, I'm deleting your notes.",
-  text_recap: "I'm setting up your recap text.",
+  text_recap: "I'm putting your study pack together now.",
   file_report: "One moment, I'm filing your report.",
   check_report: "Let me look that report up.",
   switch_language: "One moment, I'm switching language.",

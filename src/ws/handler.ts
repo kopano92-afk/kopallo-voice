@@ -10,6 +10,8 @@ import { handleSwitchError } from "../features/languageSwitch";
 import { seal, unseal } from "../crypto/seal";
 import { firstNote } from "../features/firstNote";
 import { KIND_PARAM, OUTBOUND_TRY } from "../http/voice";
+import { waitingPhotoKey } from "../http/sms";
+import { isOurTwilioMediaUrl } from "../tutor/vision";
 import { callbacksOn, reachable, timeZoneFor } from "../features/reach";
 import { greetingPlan, topicKey } from "../features/callbacks";
 import { dayKey, endOfDayPlus } from "../callerKey";
@@ -110,6 +112,18 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
       const linkUntil = Math.floor(ctx.turn.now() / 1000) + cfg.maxCallSeconds + 600;
       await store.linkCaller(key, connectionId, linkUntil);
       ctx.turn.log("ws_setup", { connectionId, callSid: message.callSid, reconnect, outbound, callback });
+      // A photo texted before this call: read it now, so the tutor can talk it through straight after the greeting.
+      if (!web && !reconnect) {
+        const waiting = await store.takeRecord(waitingPhotoKey(key), Math.floor(ctx.turn.now() / 1000));
+        const mediaUrl = typeof waiting?.mediaUrl === "string" ? waiting.mediaUrl : null;
+        if (mediaUrl && isOurTwilioMediaUrl(mediaUrl, cfg.twilioAccountSid)) {
+          const expires = Math.floor(ctx.turn.now() / 1000) + 3 * 60 * 60;
+          if (await store.countWithin(`photos#${connectionId}`, cfg.maxPhotosPerCall, expires)) {
+            await ctx.startJob({ kind: "photo", connectionId, mediaUrl });
+            ctx.turn.log("photo_from_before_call");
+          }
+        }
+      }
       // If the learner says nothing after the greeting, check in once, then say goodbye.
       if (!reconnect) {
         const job = firstQuietJob(cfg.quietSeconds, connectionId, "", "greeting", greeting);

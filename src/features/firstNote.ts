@@ -88,7 +88,9 @@ export async function firstNote(cfg: Config, store: CallStore, now: number, p: C
     }
 
     if (cfg.recapFrom && reachable(p.learner, cfg.recapCountries)) {
-      say("near the end you may offer once to text a short recap, and use text_recap only after a clear yes.");
+      say(
+        `near the end you may offer once to text a short recap, and use text_recap only after a clear yes. If they have a test coming, offer it as a study pack instead: "want me to text you a plan up to your test and a few practice questions with answers${callbacksOn(cfg) ? ", and a reminder the night before" : ""}?". Then give test_date, topics, and practice questions like the ones they got wrong, each with its answer${callbacksOn(cfg) ? ", and reminder true if they want the reminder" : ""}.`,
+      );
     } else {
       say("texting a recap is not available on this call.");
     }
