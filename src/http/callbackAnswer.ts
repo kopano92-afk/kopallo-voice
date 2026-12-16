@@ -1,7 +1,7 @@
 import type { AppContext } from "../context";
 import { callbackWelcome, photoWayFor } from "../twilio/photoWay";
 import { callerKey } from "../callerKey";
-import { plannedTopic, topicKey } from "../features/callbacks";
+import { greetingPlan, topicKey } from "../features/callbacks";
 import { conversationRelayTwiml, twimlDocument } from "../twilio/twiml";
 import { forbidden, formParams, verifyTwilioWebhook, xml, type HttpEvent, type HttpResult } from "./common";
 
@@ -27,7 +27,7 @@ export async function handleCallbackAnswer(ctx: AppContext, event: HttpEvent): P
   // A study-buddy call the learner booked to carry on with something.
   const nowSec = Math.floor(ctx.turn.now() / 1000);
   const record = await store.getRecord(topicKey(callerKey(cfg.callerHashSecret, params.To ?? "")), nowSec);
-  const planned = plannedTopic(record, ctx.turn.now()) !== null;
+  const planned = greetingPlan(record, ctx.turn.now());
   ctx.turn.log("callback_answered", { callSid: params.CallSid ?? null, planned });
   return xml(conversationRelayTwiml(cfg, { welcomeGreeting: callbackWelcome(way, planned) }));
 }

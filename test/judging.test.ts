@@ -88,10 +88,15 @@ describe("languages", () => {
       ttsLanguage: "zu-ZA",
       ttsProvider: "ElevenLabs",
       voice: "ygiXC2Oa1BiHksD3WkJZ-v4",
-      transcriptionLanguage: "zu",
+      transcriptionLanguage: "zu-ZA",
       transcriptionProvider: "Deepgram",
       speechModel: "nova-3-general",
     });
+    expect(JSON.parse(languageMessage(cfg, "zu-ZA", "multi")!).transcriptionLanguage).toBe("multi");
+    expect(JSON.parse(languageMessage(cfg, "tn-ZA")!).transcriptionLanguage).toBe("tn-ZA");
+    expect(JSON.parse(languageMessage(cfg, "tn-ZA", "tn")!).transcriptionLanguage).toBe("tn");
+    expect(languageMessage(cfg, "tn-ZA", "multi")).toBeNull();
+    expect(languageMessage(cfg, "zu-ZA", "zu-XX")).toBeNull();
     expect(JSON.parse(languageMessage(cfg, "en-US")!)).toEqual({ type: "language", ttsLanguage: "en-US", transcriptionLanguage: "en-US" });
     expect(languageMessage(cfg, "xh-ZA")).toBeNull();
     expect(languageMessage(testConfig({ extraLanguages: ["af-ZA"] }), "zu-ZA")).toBeNull();
@@ -112,9 +117,10 @@ describe("languages", () => {
 
     const zu = await run({ language: "zu-ZA" });
     expect(zu.isError).toBeFalsy();
-    expect(zu.content).toContain("speak only isiZulu");
-    expect(JSON.parse(t.sent[0].data)).toMatchObject({ type: "language", ttsLanguage: "zu-ZA", transcriptionLanguage: "zu" });
-    expect(await t.store.getRecord(languageKey("c1"), T0 / 1000)).toMatchObject({ current: "zu-ZA", previous: "en-US" });
+    expect(zu.content).toContain("speak isiZulu");
+    expect(JSON.parse(t.sent[0].data)).toMatchObject({ type: "language", ttsLanguage: "zu-ZA", transcriptionLanguage: "zu-ZA" });
+    expect(await t.store.getRecord(languageKey("c1"), T0 / 1000)).toMatchObject({ current: "zu-ZA", previous: "en-US", heard: "zu-ZA", pending: 1 });
+    expect(t.logs.find((l) => l.event === "language_switch_sent")?.detail).toMatchObject({ to: "zu-ZA", transcription: "zu-ZA" });
 
     expect((await run({ language: "zu-ZA" })).content).toContain("already in isiZulu");
     expect(t.sent).toHaveLength(1);
@@ -138,17 +144,32 @@ describe("languages", () => {
     expect(t.sent).toHaveLength(0);
   });
 
-  it("goes back to the old language and tells the learner when Twilio turns a switch down", async () => {
+  it("tries the fallback code once, then goes back to the old language and tells the learner", async () => {
     let now = T0;
     const t = makeContext({ now: () => now, stream: scriptedStream([textReply("Sorry, I can't switch right now.")]) });
     await t.store.createCall("c1", T0);
-    await t.ctx.turn.tools!("c1", (await t.store.getCall("c1"))!, LANGUAGE_TOOL, { language: "tn-ZA" });
+    const tool = async () => t.ctx.turn.tools!("c1", (await t.store.getCall("c1"))!, LANGUAGE_TOOL, { language: "tn-ZA" });
+    await tool();
+    expect(JSON.parse(t.sent[0].data).transcriptionLanguage).toBe("tn-ZA");
     now += 2_000;
-    await ws(t, { type: "error", description: "Invalid language settings for ttsLanguage" });
-    expect(await t.store.getRecord(languageKey("c1"), now / 1000)).toMatchObject({ current: "en-US" });
-    expect(t.logs.some((l) => l.event === "language_switch_failed")).toBe(true);
+    const error = { type: "error", description: "Invalid message received, code: 64107, type: language, error: Value of 'transcriptionLanguage' is invalid" };
+    await ws(t, error);
+    // First refusal: one retry with the fallback code, nothing said yet.
+    expect(t.sent).toHaveLength(2);
+    expect(JSON.parse(t.sent[1].data)).toMatchObject({ type: "language", ttsLanguage: "tn-ZA", transcriptionLanguage: "tn" });
+    expect(t.logs.find((l) => l.event === "language_switch_retry")?.detail).toMatchObject({ to: "tn-ZA", refused: "tn-ZA", transcription: "tn" });
+    expect(await t.store.getRecord(languageKey("c1"), now / 1000)).toMatchObject({ current: "tn-ZA", attempt: 1 });
+    now += 1_000;
+    await ws(t, error);
+    expect(await t.store.getRecord(languageKey("c1"), now / 1000)).toMatchObject({ current: "en-US", failed: ["tn-ZA"] });
+    expect(t.logs.find((l) => l.event === "language_switch_failed")?.detail).toMatchObject({ to: "tn-ZA", tried: ["tn-ZA", "tn"] });
     const words = spoken(t.sent).filter((f) => f.type === "text").map((f) => f.token).join("");
     expect(words).toBe("Sorry, I can't switch right now.");
+    // Never tried again on this call, so Twilio never sees ten refusals in a row.
+    const again = await tool();
+    expect(again.isError).toBe(true);
+    expect(again.content).toContain("couldn't switch to Setswana earlier");
+    expect(t.sent.filter((f) => JSON.parse(f.data).type === "language")).toHaveLength(2);
   });
 
   it("ignores errors that aren't about a recent switch", async () => {
@@ -393,7 +414,7 @@ describe("study buddy callback", () => {
     const booked = await run(BOOK_TOOL, { date: "2027-01-20", time: "16:00", pick_up: "finish adding fractions with unlike denominators" });
     expect(booked.isError).toBeFalsy();
     expect(booked.content).toContain("text CANCEL");
-    expect(await t.store.getRecord(topicKey(key), T0 / 1000)).toEqual({ topic: "finish adding fractions with unlike denominators", dueAt: FOUR_PM });
+    expect(await t.store.getRecord(topicKey(key), T0 / 1000)).toMatchObject({ topic: "finish adding fractions with unlike denominators", dueAt: FOUR_PM });
 
     // At four, the learner picks up.
     const later = makeContext({ cfg: callbackConfig(), now: () => FOUR_PM });

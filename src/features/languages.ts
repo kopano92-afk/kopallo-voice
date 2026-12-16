@@ -4,30 +4,60 @@ import type { Config } from "../config";
  * Languages a learner can switch to mid-call, and the ConversationRelay
  * "language" message that switches both the speech-to-text and the voice.
  *
- * What the providers support (checked 13 December 2026):
+ * What the providers support (checked 16 December 2026):
  * - Voice: ElevenLabs Eleven v4 speaks Afrikaans, isiZulu and Setswana (and
  *   English). No ElevenLabs model, and no Google or Amazon voice on Twilio,
  *   speaks isiXhosa or Sesotho.
- * - Speech-to-text: Deepgram Nova-3 lists Afrikaans (af, af-ZA), Zulu (zu)
- *   and Tswana (tn) as single languages. Xhosa is only in its mixed-language
- *   mode, and Sesotho isn't listed.
+ * - Speech-to-text: Deepgram Nova-3 lists Afrikaans (af, af-ZA) and Tswana
+ *   (tn) as single languages. Zulu (zu) and Xhosa (xh) are only in its
+ *   mixed-language mode, "multi", which also hears English in the same
+ *   sentence. Sesotho isn't listed.
+ * - Twilio refused the bare Deepgram code "zu" on the first live call (error
+ *   64107, "Value of 'transcriptionLanguage' is invalid"). A refused
+ *   language message changes nothing, so the call stays in the old language.
+ *   Kopallo therefore sends the region code first (zu-ZA, af-ZA, tn-ZA) and,
+ *   if Twilio refuses that too, tries once more with a fallback: "multi" for
+ *   isiZulu and Afrikaans, the bare "tn" for Setswana. Only after both are
+ *   refused does the tutor say it can't switch.
  * So Kopallo offers Afrikaans, isiZulu and Setswana, and says honestly that
  * isiXhosa and Sesotho can't be spoken on the line yet.
  */
 export interface SwitchableLanguage {
   /** The code the learner's choice is known by, and the voice's language. */
   code: string;
-  /** The code sent for speech-to-text (Deepgram's own code for the language). */
-  transcription: string;
+  /** Speech-to-text codes to try, in order: the region code, then one fallback. */
+  transcriptions: readonly string[];
+  /** Whether Deepgram's mixed-language mode hears this language, so English can be mixed in. */
+  mixable: boolean;
   /** The language's name as Kopallo says it. */
   name: string;
 }
 
+/** Deepgram's mixed-language code: it hears English and the other language in one sentence. */
+export const MULTI = "multi";
+
 export const SWITCHABLE_LANGUAGES: readonly SwitchableLanguage[] = [
-  { code: "af-ZA", transcription: "af-ZA", name: "Afrikaans" },
-  { code: "zu-ZA", transcription: "zu", name: "isiZulu" },
-  { code: "tn-ZA", transcription: "tn", name: "Setswana" },
+  { code: "af-ZA", transcriptions: ["af-ZA", MULTI], mixable: true, name: "Afrikaans" },
+  { code: "zu-ZA", transcriptions: ["zu-ZA", MULTI], mixable: true, name: "isiZulu" },
+  { code: "tn-ZA", transcriptions: ["tn-ZA", "tn"], mixable: false, name: "Setswana" },
 ];
+
+export function findLanguage(code: string): SwitchableLanguage | undefined {
+  return SWITCHABLE_LANGUAGES.find((l) => l.code === code);
+}
+
+/**
+ * The speech-to-text codes to try for a switch, in order. A mixed switch
+ * listens with "multi" first, because that is the mode that hears English
+ * and the other language together, and falls back to the region code.
+ * Going back to English needs no fallback.
+ */
+export function transcriptionsFor(cfg: Config, code: string, mix = false): readonly string[] {
+  if (code === cfg.language) return [cfg.language];
+  const lang = findLanguage(code);
+  if (!lang) return [];
+  return mix && lang.mixable ? [MULTI, ...lang.transcriptions.filter((c) => c !== MULTI)] : lang.transcriptions;
+}
 
 /** South African languages Kopallo can't speak on the line yet, so the tutor can say so honestly. */
 export const NOT_YET = ["isiXhosa", "Sesotho", "Sepedi", "Xitsonga", "Tshivenda", "isiNdebele", "siSwati"];
@@ -45,7 +75,8 @@ export const LANGUAGE_SPEECH_MODEL = "nova-3-general";
 
 export function languageName(cfg: Config, code: string): string | null {
   if (code === cfg.language) return "English";
-  return SWITCHABLE_LANGUAGES.find((l) => l.code === code && cfg.extraLanguages.includes(code))?.name ?? null;
+  const lang = findLanguage(code);
+  return lang && cfg.extraLanguages.includes(code) ? lang.name : null;
 }
 
 /** Codes the learner can choose on this line: English first, then the extra languages. */
@@ -57,20 +88,23 @@ export function choices(cfg: Config): string[] {
  * The message that switches the call's language. Going back to the main
  * language names only the codes, because the session already has its
  * settings. An extra language names its voice and speech model in full,
- * because the session may not have them yet.
+ * because the session may not have them yet. `transcription` picks one of
+ * the codes from transcriptionsFor; it defaults to the first.
  */
-export function languageMessage(cfg: Config, code: string): string | null {
+export function languageMessage(cfg: Config, code: string, transcription?: string): string | null {
   if (code === cfg.language && cfg.extraLanguages.length) {
     return JSON.stringify({ type: "language", ttsLanguage: cfg.language, transcriptionLanguage: cfg.language });
   }
-  const lang = SWITCHABLE_LANGUAGES.find((l) => l.code === code);
+  const lang = findLanguage(code);
   if (!lang || !cfg.extraLanguages.includes(code)) return null;
+  const heard = transcription ?? lang.transcriptions[0];
+  if (heard === MULTI ? !lang.mixable : !lang.transcriptions.includes(heard)) return null;
   return JSON.stringify({
     type: "language",
     ttsLanguage: lang.code,
     ttsProvider: "ElevenLabs",
     voice: cfg.languageVoice,
-    transcriptionLanguage: lang.transcription,
+    transcriptionLanguage: heard,
     transcriptionProvider: "Deepgram",
     speechModel: LANGUAGE_SPEECH_MODEL,
   });
@@ -82,7 +116,7 @@ function list(names: string[]): string {
 
 /** Names of the extra languages, as Kopallo says them ("Afrikaans, isiZulu or Setswana"). */
 export function extraNames(cfg: Config): string {
-  return list(cfg.extraLanguages.map((c) => SWITCHABLE_LANGUAGES.find((l) => l.code === c)?.name ?? c));
+  return list(cfg.extraLanguages.map((c) => findLanguage(c)?.name ?? c));
 }
 
 /** The note the tutor gets at the start of a call about switching language. */
@@ -90,7 +124,9 @@ export function languageNote(cfg: Config): string {
   if (!cfg.extraLanguages.length) {
     return "(Kopallo note, not said by the learner: this line speaks English only, so switching language isn't available.)";
   }
-  return `(Kopallo note, not said by the learner: if the learner asks to talk in ${extraNames(cfg)}, or starts speaking one of them, Kopallo switches the call to their language by itself, line by line, and tells you; you can also use switch_language when they ask. English is also a choice. ${list(NOT_YET)} can't be spoken on this line yet: if they ask for one of those, say so kindly and offer the languages you can speak.)`;
+  const mixable = cfg.extraLanguages.map((c) => findLanguage(c)).filter((l) => l?.mixable).map((l) => l!.name);
+  const mixing = mixable.length ? ` If they mix English with ${list(mixable)} in one sentence, Kopallo listens for both and tells you, and you mix the same way.` : "";
+  return `(Kopallo note, not said by the learner: if the learner asks to talk in ${extraNames(cfg)}, or starts speaking one of them, Kopallo switches the call to their language by itself, line by line, and tells you; you can also use switch_language when they ask. English is also a choice.${mixing} ${list(NOT_YET)} can't be spoken on this line yet: if they ask for one of those, say so kindly and offer the languages you can speak.)`;
 }
 
 /** What the tool name and the greeting can say: are there languages to switch to? */

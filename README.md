@@ -25,7 +25,8 @@ Caller ──phone or browser──▶ Twilio ──POST /voice──▶ Lambda 
 - **Photos**: from a US or Canadian phone the learner can text a photo to the number; from the website they tap **Send a photo**. A vision model reads the lines from the photo, the checker checks them, and Kopallo talks them through on the call. (MMS only works between US and Canadian phones, so learners elsewhere use the website.) One deployment can answer a US and a South African number at once; `PHOTO_TEXT_NUMBERS` says which numbers offer texted photos, and the tutor never offers a route the call doesn't have.
 - **Call state** (the conversation so far) lives in one DynamoDB item per call and is deleted when the call ends.
 - **Callbacks**: ring the South African number and Kopallo refuses the call, so it costs nothing, then rings back 5 minutes later. On any call a learner can say "call me back tomorrow at 4", or text the US number "call me in 10 minutes". EventBridge Scheduler starts the callback at the right minute, and answering-machine detection hangs up on voicemail.
-- **Study buddy**: near the end of a call Kopallo can offer "want me to call you at 4 to finish these?". At four it rings, greets them with "ready to pick up where we left off?", and opens with what they wanted to finish. Text CANCEL to stop it.
+- **Study buddy**: near the end of a call Kopallo can offer "want me to call you at 4 to finish these?". At four it rings, greets them with "ready to pick up where we left off?", and opens with what they wanted to finish. It can also offer "want me to call you the evening before your test and quiz you on what tripped you up?": that call opens with "Ready for a quick quiz on what tripped you up?" and asks two or three short questions on the mistakes from this call. "Call me in 2 minutes" works too. Text CANCEL to stop it.
+- **Teach-back**: after a learner solves one, Kopallo can ask them to teach it the method out loud. It writes down each step, checks them all with the exact maths checker, names the first wrong step ("your second step, 3x = 5, is where it goes wrong") and asks them to redo only that step. If they keep a study log, the result goes in it.
 - **Memory, with a yes**: Kopallo can keep up to three short maths notes about a learner's mistakes for 30 days and open their next call with a warm-up on one. "Forget me" deletes everything at once.
 - **Recap text, with a yes**: when the call ends, Kopallo texts the mistake to watch and one practice question.
 - **Work you can hear**: like a receptionist typing while you talk, Kopallo says what it's doing as it does it ("I'm writing that in your study log now", "I'm booking that now") and only says it's done once the tool has done it. If the model goes straight to a tool without a word, Kopallo fills the gap with a short line such as "One moment, I'm filing your report." The words go out before the tool runs.
@@ -79,14 +80,18 @@ Phone calls are messy: people cut in, go quiet, cough, and the line breaks up. K
 
 ## Languages
 
-A learner can ask to switch language at any point in the call, and Kopallo also follows them by itself: before each reply it reads the learner's latest line, and if most of it is in another language it supports, it switches the call to that language first, then answers in it. If the learner goes back to English, so does the call. One or two words ("yebo", "okay") never switch it, and a mixed line counts as the language most of it is in. Each reply is in one language only. Either way the tutor uses the `switch_language` tool, which sends ConversationRelay a `language` message that changes both the speech-to-text and the voice for the rest of the call (or until they switch back).
+A learner can ask to switch language at any point in the call, and Kopallo also follows them by itself: before each reply it reads the learner's latest line, and if most of it is in another language it supports, it switches the call to that language first, then answers in it. If the learner goes back to English, so does the call. One or two words ("yebo", "okay") never switch it, and a line that is mostly one language counts as that language (a real mix is handled below). Either way the tutor uses the `switch_language` tool, which sends ConversationRelay a `language` message that changes both the speech-to-text and the voice for the rest of the call (or until they switch back).
 
 | Language | Voice (ElevenLabs Eleven v4) | Listening (Deepgram Nova-3) |
 |---|---|---|
 | English | Twilio's default, or `TTS_VOICE` | English |
-| Afrikaans | `ygiXC2Oa1BiHksD3WkJZ-v4` (`LANGUAGE_VOICE`) | `af-ZA` |
-| isiZulu | same voice | `zu` |
-| Setswana | same voice | `tn` |
+| Afrikaans | `ygiXC2Oa1BiHksD3WkJZ-v4` (`LANGUAGE_VOICE`) | `af-ZA`, then `multi` if Twilio refuses it |
+| isiZulu | same voice | `zu-ZA`, then `multi` if Twilio refuses it |
+| Setswana | same voice | `tn-ZA`, then `tn` if Twilio refuses it |
+
+**When Twilio refuses a language code.** On the first live call Twilio turned down isiZulu with error 64107 ("Value of 'transcriptionLanguage' is invalid"), because Kopallo sent Deepgram's bare code `zu`. Kopallo now sends region codes (`af-ZA`, `zu-ZA`, `tn-ZA`). If Twilio still refuses within 30 seconds, Kopallo tries the next code once (`multi` for isiZulu and Afrikaans, bare `tn` for Setswana). Only if that is refused too does the call go back to the old language, and Kopallo never tries that language again on the same call, so it can't hit Twilio's limit of 10 refused messages. The logs show which code was sent (`language_switch_sent`), retried (`language_switch_retry`), accepted (`language_switch_accepted`, when the learner speaks again 4 seconds later with no error) or failed (`language_switch_failed`).
+
+**Mixing languages in one sentence.** Many learners mix: "ngicela ungichazele ukuthi how do I factorise lokhu". When a line mixes English with isiZulu or Afrikaans (at least 4 words, 2 or more of each), Kopallo switches listening to Deepgram's multilingual mode (`multi`), which hears English and isiZulu or Afrikaans in the same sentence, and tells the tutor to answer the way the learner talks, maths words in English. Setswana can't be mixed this way, because Deepgram's multilingual mode doesn't include it, so a mixed Setswana line switches to Setswana only.
 
 **Being honest about the rest.** As of December 2026 no voice on Twilio speaks isiXhosa or Sesotho, and Deepgram only hears isiXhosa mixed with English, so Kopallo says kindly that it can't speak those on the line yet and offers the ones it can. If Twilio turns a switch down, the call carries on in the old language, and Kopallo says so in that language instead of pretending. The maths checker works on the maths, so it's the same in every language. How well the free AI models speak isiZulu and Setswana varies: in our tests they made spelling mistakes in isiZulu and slipped Sesotho words into Setswana. Kopallo tells the model to keep it simple, keep maths words in English and keep Setswana apart from Sesotho, which helps but doesn't fix it, so test with a fluent speaker before showing learners. When a learner speaks Sesotho, Kopallo says kindly that the line can't speak it yet and offers the languages it can. `EXTRA_LANGUAGES` picks the languages (`none` turns switching off).
 
@@ -164,7 +169,7 @@ Twilio's own speech-to-text and text-to-speech time comes on top of this, and th
 | `src/shared/verify/` | Step checker, copied from the main Kopallo app (`src/lib/verify/`) |
 | `web/KopalloCallButton.tsx` | **Call Kopallo** button for the website (Twilio Voice JS SDK) |
 | `docs/SUBMISSION.md` | Devpost description, demo video script and architecture diagram |
-| `test/` | 171 tests, including a whole simulated call and a turn on a fake Groq |
+| `test/` | 194 tests, including a whole simulated call and a turn on a fake Groq |
 
 ## Commands
 

@@ -2,14 +2,16 @@ import type { AppContext } from "../context";
 import { callerKey } from "../callerKey";
 import { parseIncoming } from "../twilio/messages";
 import { header, validTwilioSignature } from "../twilio/signature";
-import { runTurn } from "../tutor/turn";
+import { GREETING_CUT, runTurn } from "../tutor/turn";
 import { callbackWelcome, photoWayFor, welcomeFor } from "../twilio/photoWay";
 import { firstQuietJob, startQuiet, watchAfterReply } from "../features/quiet";
 import { greetingLanguageLine } from "../features/languages";
-import { languageKey } from "../features/tools";
+import { handleSwitchError } from "../features/languageSwitch";
 import { seal, unseal } from "../crypto/seal";
 import { firstNote } from "../features/firstNote";
+import { KIND_PARAM, OUTBOUND_TRY } from "../http/voice";
 import { callbacksOn, reachable, timeZoneFor } from "../features/reach";
+import { greetingPlan, topicKey } from "../features/callbacks";
 import { dayKey, endOfDayPlus } from "../callerKey";
 
 /** The parts of an API Gateway WebSocket event this handler reads. */
@@ -70,19 +72,28 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
       }
       // On a callback Kopallo placed the call, so the learner is the one called.
       const outbound = message.direction?.startsWith("outbound") ?? false;
+      // A call placed with the REST API to try Kopallo greets like an ordinary call, not a callback.
+      const callback = outbound && message.customParameters?.[KIND_PARAM] !== OUTBOUND_TRY;
       const learner = (outbound ? message.to : message.from) || "";
       const ourNumber = (outbound ? message.from : message.to) || "";
       const web = !learner || learner.startsWith("client:");
       const key = callerKey(cfg.callerHashSecret, learner || message.callSid);
       const keepNumber = !web && ((callbacksOn(cfg) && reachable(learner, cfg.callbackCountries)) || (cfg.recapFrom !== null && reachable(learner, cfg.recapCountries)));
+      const way = photoWayFor(cfg, learner, ourNumber);
+      const reconnect = message.connectionType === "reconnect";
+      // The words Twilio speaks first: the TwiML for this call was built with the same function.
+      // Read before firstNote, which uses up the planned topic.
+      const planned = callback ? greetingPlan(await store.getRecord(topicKey(key), Math.floor(ctx.turn.now() / 1000)), ctx.turn.now()) : false;
+      const greeting = reconnect ? "" : callback ? callbackWelcome(way, planned) : welcomeFor(way, greetingLanguageLine(cfg, learner));
       try {
         const line = web ? null : ourNumber || null;
         const note = await firstNote(cfg, store, ctx.turn.now(), {
           learner,
           line,
           callerKey: key,
-          photoWay: photoWayFor(cfg, learner, ourNumber),
-          callback: outbound,
+          photoWay: way,
+          callback,
+          greeting,
         });
         await store.setupCall(connectionId, {
           callSid: message.callSid,
@@ -98,11 +109,9 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
       }
       const linkUntil = Math.floor(ctx.turn.now() / 1000) + cfg.maxCallSeconds + 600;
       await store.linkCaller(key, connectionId, linkUntil);
-      ctx.turn.log("ws_setup", { connectionId, callSid: message.callSid, reconnect: message.connectionType === "reconnect" });
+      ctx.turn.log("ws_setup", { connectionId, callSid: message.callSid, reconnect, outbound, callback });
       // If the learner says nothing after the greeting, check in once, then say goodbye.
-      if (message.connectionType !== "reconnect") {
-        const way = photoWayFor(cfg, learner, ourNumber);
-        const greeting = outbound ? callbackWelcome(way, true) : welcomeFor(way, greetingLanguageLine(cfg, learner));
+      if (!reconnect) {
         const job = firstQuietJob(cfg.quietSeconds, connectionId, "", "greeting", greeting);
         if (job) await startQuiet(ctx, job);
       }
@@ -111,7 +120,24 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
     case "prompt": {
       const receivedAt = ctx.turn.now();
       const text = message.voicePrompt.trim();
-      if (!message.last || !text) return { statusCode: 200 };
+      if (!message.last) return { statusCode: 200 };
+      if (!text) {
+        // Logged without words, so an empty final transcript (often echo filtering) shows up in CloudWatch.
+        ctx.turn.log("prompt_empty", { connectionId });
+        return { statusCode: 200 };
+      }
+      // The learner can start talking over the greeting before setup has finished
+      // (a cold start). Wait a moment for it, so the first words get the first note.
+      let call = await store.getCall(connectionId);
+      let waited = 0;
+      while (call && !call.callSid && waited < SETUP_WAIT_MS) {
+        await ctx.turn.sleep(SETUP_POLL_MS);
+        waited += SETUP_POLL_MS;
+        call = await store.getCall(connectionId);
+      }
+      if (call && call.history.length === 0) {
+        ctx.turn.log("first_prompt", { connectionId, chars: text.length, msFromStart: receivedAt - call.startedAt, setupWaitMs: waited, setUp: Boolean(call.callSid) });
+      }
       const turnId = ctx.newId();
       if (!(await store.enqueue(connectionId, text, turnId))) return { statusCode: 200 };
       const outcome = await runTurn(ctx.turn, connectionId, turnId, receivedAt);
@@ -123,10 +149,14 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
       // The caller cut Kopallo off. The turn that was speaking stops, and the
       // next turn hears exactly what the caller heard, so the history matches
       // the call. If no words follow (a cough, a door), Kopallo checks in.
-      const heard = message.utteranceUntilInterrupt.trim() || "(nothing yet)";
+      const said = message.utteranceUntilInterrupt.trim();
+      const before = await store.getCall(connectionId);
+      // Before the first reply, the only thing being spoken is the greeting.
+      const duringGreeting = before !== null && before.history.length === 0;
+      const heard = duringGreeting ? `${GREETING_CUT}${said}` : said || "(nothing yet)";
       const marker = `interrupt-${ctx.newId()}`;
       await store.markInterrupted(connectionId, heard, marker);
-      ctx.turn.log("interrupted", { connectionId, heardChars: message.utteranceUntilInterrupt.trim().length });
+      ctx.turn.log("interrupted", { connectionId, heardChars: said.length, duringGreeting });
       const job = firstQuietJob(cfg.quietSeconds, connectionId, marker, "interrupt", "");
       if (job) await startQuiet(ctx, job);
       return { statusCode: 200 };
@@ -141,29 +171,29 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
   }
 }
 
-/** How soon after a language switch an error is taken to be about that switch. */
-export const SWITCH_ERROR_WINDOW_MS = 30_000;
+/** How long a prompt waits for the setup message to finish, and how often it looks. */
+export const SETUP_WAIT_MS = 3_000;
+const SETUP_POLL_MS = 250;
 
 /**
  * If Twilio turned down a language switch (it sends an error and the call
- * carries on in the old language), records the old language again and has
- * the tutor tell the learner honestly, in English.
+ * carries on in the old language), tries the language's fallback code once.
+ * When that is turned down too, the call stays in the old language and the
+ * tutor tells the learner honestly, in that language.
  */
 async function undoFailedSwitch(ctx: AppContext, connectionId: string, description: string): Promise<void> {
-  if (!/language|voice|transcription|tts|stt/i.test(description)) return;
-  const now = ctx.turn.now();
-  const nowSec = Math.floor(now / 1000);
-  const rec = await ctx.store.getRecord(languageKey(connectionId), nowSec);
-  if (!rec || typeof rec.at !== "number" || now - rec.at > SWITCH_ERROR_WINDOW_MS) return;
-  const previous = typeof rec.previous === "string" ? rec.previous : ctx.cfg.language;
-  await ctx.store.putRecord(languageKey(connectionId), { current: previous, previous, at: 0 }, nowSec + ctx.cfg.maxCallSeconds + 600);
-  ctx.turn.log("language_switch_failed", { connectionId, to: typeof rec.current === "string" ? rec.current : null });
+  const outcome = await handleSwitchError(
+    { cfg: ctx.cfg, store: ctx.store, send: (id, m) => ctx.turn.send(id, m), now: () => ctx.turn.now(), log: (e, d) => ctx.turn.log(e, d) },
+    connectionId,
+    description,
+  );
+  if (outcome !== "undone") return;
   const turnId = ctx.newId();
   const note =
     "(Kopallo note, not said by the learner: the language switch didn't work, and the line is still speaking and listening in the language from before. In one or two short sentences, in that language, tell the learner kindly that you can't switch on this line right now, and carry on.)";
   if (!(await ctx.store.enqueue(connectionId, note, turnId))) return;
-  const outcome = await runTurn(ctx.turn, connectionId, turnId);
-  if (outcome === "answered") await watchAfterReply(ctx, connectionId, turnId);
+  const outcome2 = await runTurn(ctx.turn, connectionId, turnId);
+  if (outcome2 === "answered") await watchAfterReply(ctx, connectionId, turnId);
 }
 
 /** Texts the recap the learner agreed to, once the call has ended. */

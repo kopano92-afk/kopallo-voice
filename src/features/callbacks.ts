@@ -125,6 +125,18 @@ export function plannedTopic(data: Record<string, unknown> | null, now: number):
   return Math.abs(now - data.dueAt) <= 30 * 60_000 ? data.topic : null;
 }
 
+/** What a booked callback is for: carrying on with a topic, or a quiz on mistakes. Null with no topic. */
+export function plannedKind(data: Record<string, unknown> | null, now: number): "carry-on" | "quiz" | null {
+  if (plannedTopic(data, now) === null) return null;
+  return data?.quiz === 1 ? "quiz" : "carry-on";
+}
+
+/** The greeting's `planned` value for callbackWelcome. */
+export function greetingPlan(data: Record<string, unknown> | null, now: number): boolean | "quiz" {
+  const kind = plannedKind(data, now);
+  return kind === "quiz" ? "quiz" : kind !== null;
+}
+
 /** Cancels the learner's waiting callback of this kind. False when there was none. */
 export async function cancelCallback(deps: CallbackDeps, callerKey: string, kind: CallbackKind): Promise<boolean> {
   // A booked call's study-buddy topic goes with it (also when the learner texts CANCEL or STOP).

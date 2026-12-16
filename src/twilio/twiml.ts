@@ -48,8 +48,9 @@ export interface RelayOptions {
 
 /**
  * The TwiML that hands a call to ConversationRelay. Interruptions are on
- * ("any"), backchannel sounds such as "mm-hmm" don't cut the tutor off, and
- * the tutor's own voice is filtered out of what the caller is heard saying.
+ * ("any"), and backchannel sounds such as "mm-hmm" don't cut the tutor off.
+ * Echo filtering is off unless ECHO_FILTER=true, because it can drop the
+ * learner's first words when they repeat words from the greeting.
  */
 export function conversationRelayTwiml(cfg: Config, opts: RelayOptions = {}): string {
   const attrs: Record<string, string> = {
@@ -59,7 +60,7 @@ export function conversationRelayTwiml(cfg: Config, opts: RelayOptions = {}): st
     language: cfg.language,
     interruptible: "any",
     ignoreBackchannel: "true",
-    echoPromptFiltering: "true",
+    echoPromptFiltering: cfg.echoFilter ? "true" : "false",
     hints: HINTS.join(","),
   };
   if (cfg.ttsProvider) attrs.ttsProvider = cfg.ttsProvider;

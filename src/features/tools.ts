@@ -7,7 +7,9 @@ import { MAX_LOG_PART, addLogEntry, addNote, cleanNote, fitNote, forgetNotes, ge
 import { MAX_WHAT, MAX_WHERE_WHEN, fileReport, reportStatus, spokenReference } from "./reports";
 import { lineFor, reachable, timeZoneFor } from "./reach";
 import { zoneLabel } from "./words";
-import { LANGUAGE_TIPS, SWITCHABLE_LANGUAGES, choices, languageMessage, languageName } from "./languages";
+import { LANGUAGE_TIPS, SWITCHABLE_LANGUAGES, choices, findLanguage, languageName } from "./languages";
+import { sendSwitch } from "./languageSwitch";
+import { teachBack } from "./teachBack";
 
 export const BOOK_TOOL = "book_callback";
 export const CANCEL_TOOL = "cancel_callback";
@@ -19,11 +21,12 @@ export const READ_LOG_TOOL = "read_study_log";
 export const REPORT_TOOL = "file_report";
 export const CHECK_REPORT_TOOL = "check_report";
 export const LANGUAGE_TOOL = "switch_language";
+export const TEACH_BACK_TOOL = "teach_back";
 
 /** Kept with a booked callback, so the callback can open where the learner left off. */
 export { topicKey } from "./callbacks";
 /** The call's language, and the one before it, so a refused switch can be undone. */
-export const languageKey = (connectionId: string) => `lang#${connectionId}`;
+export { languageKey } from "./languageSwitch";
 export const MAX_TOPIC = 100;
 
 /**
@@ -35,25 +38,27 @@ export const FEATURE_TOOLS: Tool[] = [
   {
     name: BOOK_TOOL,
     description:
-      "Books Kopallo to phone the learner back at a day and time they chose, their time. Only after reading it back and hearing them agree. Replaces any earlier booking.",
+      "Books Kopallo to phone the learner back at a day and time they chose (their time), or in a few minutes. Only after reading it back and hearing them agree.",
     input_schema: {
       type: "object",
       properties: {
         date: { type: "string", description: "YYYY-MM-DD, from today's date in the Kopallo notes." },
         time: { type: "string", description: "HH:MM, 24-hour, like 16:30." },
+        in_minutes: { type: "integer", minimum: 1, maximum: 120, description: "Instead of date and time, for a call soon." },
         pick_up: {
           type: "string",
           description: 'Optional: what to carry on with, a few maths words, like "finish factorising question 4".',
         },
+        quiz: { type: "boolean", description: "Optional: true to quiz them on the mistakes in pick_up." },
       },
-      required: ["date", "time"],
+      required: [],
       additionalProperties: false,
     },
   },
   {
     name: LANGUAGE_TOOL,
     description:
-      "Switches the call's language (hearing and voice). Use when the learner asks for another language. Then speak only that language.",
+      "Switches the call's language (hearing and voice) when the learner asks. Then speak that language.",
     input_schema: {
       type: "object",
       properties: {
@@ -61,8 +66,32 @@ export const FEATURE_TOOLS: Tool[] = [
           type: "string",
           description: `en-US for English, ${SWITCHABLE_LANGUAGES.map((l) => `${l.code} for ${l.name}`).join(", ")}, or "other".`,
         },
+        mix: {
+          type: "boolean",
+          description: `Optional: true to mix English with ${SWITCHABLE_LANGUAGES.filter((l) => l.mixable).map((l) => l.name).join(" or ")}.`,
+        },
       },
       required: ["language"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: TEACH_BACK_TOOL,
+    description:
+      "Checks a method the learner explained aloud and finds the first wrong step.",
+    input_schema: {
+      type: "object",
+      properties: {
+        topic: { type: "string", description: 'Like "solving 3x - 5 = 10".' },
+        steps: {
+          type: "array",
+          description: 'Their steps in order as maths, starting with the question, like "3x - 5 = 10".',
+          items: { type: "string" },
+          minItems: 2,
+          maxItems: 20,
+        },
+      },
+      required: ["topic", "steps"],
       additionalProperties: false,
     },
   },
@@ -222,7 +251,9 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
         const date = field(input, "date");
         const time = field(input, "time");
         const zone = timeZoneFor(cfg, learner);
-        const dueAt = typeof date === "string" && typeof time === "string" ? localToMs(date, time, zone) : null;
+        const minutes = field(input, "in_minutes");
+        const soon = typeof minutes === "number" && Number.isInteger(minutes) && minutes >= 1 && minutes <= 120 ? minutes : null;
+        const dueAt = soon !== null ? deps.now() + soon * 60_000 : typeof date === "string" && typeof time === "string" ? localToMs(date, time, zone) : null;
         if (dueAt === null) return { content: failureWords(deps, "bad-time"), isError: true };
         const rawTopic = field(input, "pick_up");
         const topic = rawTopic === undefined || rawTopic === "" ? null : cleanNote(rawTopic, MAX_TOPIC);
@@ -231,9 +262,15 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
         }
         const r = await bookCallback(deps, { callerKey: state.callerKey, learner, line: lineFor(cfg, state.line), dueAt, kind: "booked" });
         if (!r.ok) return { content: failureWords(deps, r.reason), isError: true };
-        if (topic) await store.putRecord(topicKey(state.callerKey), { topic, dueAt: r.dueAt }, Math.floor(r.dueAt / 1000) + 2 * 3600);
+        const quiz = field(input, "quiz") === true && topic !== null;
+        if (topic) await store.putRecord(topicKey(state.callerKey), { topic, dueAt: r.dueAt, quiz: quiz ? 1 : 0 }, Math.floor(r.dueAt / 1000) + 2 * 3600);
         else await store.deleteRecord(topicKey(state.callerKey));
-        const plan = topic ? " On that call you'll start with what they wanted to pick up." : "";
+        deps.log("callback_booked", { soon: soon !== null, quiz, planned: topic !== null });
+        const plan = quiz
+          ? " On that call you'll quiz them on what tripped them up."
+          : topic
+            ? " On that call you'll start with what they wanted to pick up."
+            : "";
         return {
           content: `Booked. Kopallo will phone the learner on ${sayWhen(r.dueAt, zone)}, ${zoneLabel(r.dueAt, zone)}.${plan} Tell them, and that they can ask Kopallo to cancel it, or text CANCEL.`,
         };
@@ -354,6 +391,15 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
             : "The report is filed and hasn't been read yet.",
         };
       }
+      case TEACH_BACK_TOOL: {
+        const r = await teachBack(
+          { cfg, store, now: deps.now, log: deps.log },
+          { callerKey: onPhone(state) ? state.callerKey : null, zone: zoneOf(state) },
+          field(input, "topic"),
+          field(input, "steps"),
+        );
+        return r;
+      }
       case LANGUAGE_TOOL: {
         if (!deps.send || !choices(cfg).length) {
           return { content: "This line speaks English only. Tell the learner kindly, in English, that you can't switch language on this line yet.", isError: true };
@@ -361,26 +407,37 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
         const code = field(input, "language");
         const target = typeof code === "string" ? code.trim() : "";
         const name = languageName(cfg, target);
-        const message = name ? languageMessage(cfg, target) : null;
-        if (!name || !message) {
+        if (!name) {
           const names = choices(cfg).map((c) => languageName(cfg, c)).join(", ");
           return {
             content: `That language can't be spoken on this line yet. Tell the learner kindly and honestly, in the language you're using now, and offer the ones you can speak: ${names}.`,
             isError: true,
           };
         }
-        const nowSec = Math.floor(deps.now() / 1000);
-        const before = await store.getRecord(languageKey(connectionId), nowSec);
-        const current = typeof before?.current === "string" ? before.current : cfg.language;
-        if (current === target) return { content: `The call is already in ${name}. Carry on in ${name}.` };
-        if (!(await deps.send(connectionId, message))) return { content: "The call has ended.", isError: true };
-        await store.putRecord(languageKey(connectionId), { current: target, previous: current, at: deps.now() }, nowSec + cfg.maxCallSeconds + 600);
-        deps.log("language_switched", { connectionId, to: target });
+        const mix = field(input, "mix") === true && target !== cfg.language;
+        const mixable = findLanguage(target)?.mixable ?? false;
+        const r = await sendSwitch(deps, connectionId, target, mix && mixable);
+        if (r === "ended") return { content: "The call has ended.", isError: true };
+        if (r === "unavailable") return { content: "Switching language isn't possible on this call. Tell the learner kindly.", isError: true };
+        if (r === "refused-before") {
+          return {
+            content: `The phone line couldn't switch to ${name} earlier on this call, so it can't now either. Tell the learner kindly, in the language you're using now, and carry on.`,
+            isError: true,
+          };
+        }
+        const tip = LANGUAGE_TIPS[target] ?? "";
+        const mixWords =
+          mix && mixable
+            ? ` The learner wants to mix English and ${name}, and Kopallo is listening for both. Reply the same way they talk: mostly ${name}, with English words where they use English, maths words especially.`
+            : mix
+              ? ` ${name} can't be mixed with English on this line, so speak only ${name}.`
+              : "";
+        if (r === "already") return { content: `The call is already in ${name}. Carry on in ${name}.${mixWords}` };
         return {
           content:
             target === cfg.language
               ? "Switched back to English. Speak English from now on."
-              : `Switched to ${name}. From now on, speak only ${name}, in short, simple sentences a learner understands. Keep maths terms that have no everyday word in ${name} in English, and say numbers clearly. ${LANGUAGE_TIPS[target] ?? ""}`.trim(),
+              : `Switched to ${name}. From now on, speak ${name}, in short, simple sentences a learner understands. Keep maths terms that have no everyday word in ${name} in English, and say numbers clearly.${mixWords} ${tip}`.trim(),
         };
       }
       default:

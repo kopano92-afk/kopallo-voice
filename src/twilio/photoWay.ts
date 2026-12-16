@@ -37,11 +37,13 @@ const CALLBACK_START = "Hi, it's Kopallo, calling you back as you asked!";
 /**
  * The greeting when Kopallo rings the learner back. `planned` is true when
  * they booked the call to carry on with something ("call me at 4 to finish
- * fractions"), so the greeting picks that up.
+ * fractions"), so the greeting picks that up, and "quiz" when they booked a
+ * quiz on what they got wrong, like the evening before a test.
  */
-export function callbackWelcome(way: PhotoWay, planned: boolean): string {
+export function callbackWelcome(way: PhotoWay, planned: boolean | "quiz"): string {
   const photo = way === "text" ? GREETING_PHOTO.text : "";
-  return CALLBACK_START + photo + (planned ? " Ready to pick up where we left off?" : GREETING_END);
+  const end = planned === "quiz" ? " Ready for a quick quiz on what tripped you up?" : planned ? " Ready to pick up where we left off?" : GREETING_END;
+  return CALLBACK_START + photo + end;
 }
 
 const NOTES: Record<PhotoWay, string> = {

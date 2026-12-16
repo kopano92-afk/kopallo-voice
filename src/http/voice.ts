@@ -11,9 +11,22 @@ export const DAILY_LIMIT_MESSAGE =
 export const WEB_LIMIT_MESSAGE = "Hi, it's Kopallo. The web line is full for today. Please try again tomorrow. Goodbye!";
 
 /**
+ * Passed to the WebSocket as a custom parameter, so the setup message knows
+ * an outbound call came through /voice (a call placed with the REST API to
+ * try Kopallo, which greets like an ordinary call) and not /callback-answer.
+ */
+export const KIND_PARAM = "kopalloKind";
+export const OUTBOUND_TRY = "outbound-try";
+
+/**
  * Twilio calls this when someone rings the number, or when the browser
  * button starts a call through the TwiML App. It hands the call to
  * ConversationRelay, after a daily limit per caller.
+ *
+ * It also answers a call placed from our own number with the REST API
+ * (Direction "outbound-api", Url pointing here), the way to try Kopallo from
+ * a phone that can't ring a US number. There the learner is To and our line
+ * is From.
  */
 export async function handleVoice(ctx: AppContext, event: HttpEvent): Promise<HttpResult> {
   const { cfg, store } = ctx;
@@ -21,14 +34,15 @@ export async function handleVoice(ctx: AppContext, event: HttpEvent): Promise<Ht
   if (!verifyTwilioWebhook(cfg, event, params)) return forbidden();
 
   const now = ctx.turn.now();
-  const from = params.From ?? "";
-  const to = params.To ?? "";
+  const outbound = params.Direction === "outbound-api";
+  const from = (outbound ? params.To : params.From) ?? "";
+  const to = (outbound ? params.From : params.To) ?? "";
   const expires = endOfDayPlus(now);
 
   // A missed-call line: refuse the call, so it costs the learner nothing,
   // and ring them back a few minutes later. If no callback can be booked
   // (a limit, or a number Kopallo can't ring), the call is answered instead.
-  if (cfg.missedCallLines.includes(to) && !from.startsWith("client:")) {
+  if (!outbound && cfg.missedCallLines.includes(to) && !from.startsWith("client:")) {
     const r = await bookCallback(
       { cfg, store, ports: ctx.ports, now: ctx.turn.now, newId: ctx.newId, log: ctx.turn.log },
       {
@@ -54,10 +68,15 @@ export async function handleVoice(ctx: AppContext, event: HttpEvent): Promise<Ht
     const ok = await store.countWithin(`calls#${key}#${dayKey(now)}`, cfg.maxCallsPerCallerPerDay, expires);
     if (!ok) return xml(sayAndHangUp(DAILY_LIMIT_MESSAGE));
   }
-  ctx.turn.log("call_started", { callSid: params.CallSid ?? null, web: from.startsWith("client:") });
+  ctx.turn.log("call_started", { callSid: params.CallSid ?? null, web: from.startsWith("client:"), outbound });
   // The same Lambda serves every number pointed at it (for example a US and a
   // South African one). Only the greeting changes, to name a photo route this
   // call really has.
-  const way = photoWayFor(cfg, from, params.To ?? "");
-  return xml(conversationRelayTwiml(cfg, { welcomeGreeting: welcomeFor(way, greetingLanguageLine(cfg, from)) }));
+  const way = photoWayFor(cfg, from, to);
+  return xml(
+    conversationRelayTwiml(cfg, {
+      welcomeGreeting: welcomeFor(way, greetingLanguageLine(cfg, from)),
+      parameters: outbound ? { [KIND_PARAM]: OUTBOUND_TRY } : undefined,
+    }),
+  );
 }

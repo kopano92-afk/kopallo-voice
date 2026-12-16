@@ -109,6 +109,14 @@ export interface Config {
 
   /** Gives the tutor a hint when the learner's words suggest how they feel (never stored). */
   moodCues: boolean;
+  /**
+   * ConversationRelay's echoPromptFiltering: drops words from the learner's
+   * transcript that match what Kopallo just said. Off by default, because it
+   * can strip a learner's first words when they repeat the greeting's words
+   * ("I'm working on maths homework"). Turn it on only if the tutor keeps
+   * hearing itself on speakerphone.
+   */
+  echoFilter: boolean;
 
   /** Days a learner's mistake notes are kept, with their yes. 0 turns memory off. */
   memoryDays: number;
@@ -349,6 +357,7 @@ export function loadConfig(): Config {
     maxTextRepliesPerCallerPerDay: int("MAX_TEXT_REPLIES_PER_CALLER_PER_DAY", 5, 0, 50),
     memoryDays: int("MEMORY_DAYS", 30, 0, 365),
     moodCues: (optional("MOOD_CUES") ?? "true") !== "false",
+    echoFilter: (optional("ECHO_FILTER") ?? "false") === "true",
     recapFrom: sender("RECAP_FROM"),
     recapCountries: prefixList("RECAP_COUNTRIES", "+27,+1"),
     maxRecapsPerCallerPerDay: int("MAX_RECAPS_PER_CALLER_PER_DAY", 2, 1, 20),

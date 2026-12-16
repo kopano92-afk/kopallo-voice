@@ -73,6 +73,7 @@ export function testConfig(over: Partial<Config> = {}): Config {
     maxTextRepliesPerCallerPerDay: 5,
     memoryDays: 0,
     moodCues: true,
+    echoFilter: false,
     recapFrom: null,
     recapCountries: ["+27", "+1"],
     maxRecapsPerCallerPerDay: 2,

@@ -45,7 +45,8 @@ describe("TwiML", () => {
     expect(xml).toContain('url="wss://ws123.execute-api.us-east-1.amazonaws.com/prod"');
     expect(xml).toContain('interruptible="any"');
     expect(xml).toContain('welcomeGreetingInterruptible="any"');
-    expect(xml).toContain('echoPromptFiltering="true"');
+    expect(xml).toContain('echoPromptFiltering="false"');
+    expect(conversationRelayTwiml(testConfig({ echoFilter: true }))).toContain('echoPromptFiltering="true"');
     expect(xml).not.toContain("ttsProvider");
     expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?><Response>')).toBe(true);
   });

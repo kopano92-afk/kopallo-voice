@@ -32,7 +32,9 @@ You call Kopallo and read your working out loud, line by line ("two x plus three
 - **Switches language mid-call.** Say "can we talk in isiZulu?" and its voice and listening change for the rest of the call. Afrikaans and Setswana work too. For languages no voice on Twilio speaks yet (like isiXhosa), it says so honestly instead of pretending.
 - **Reads photos of your working.** Text a photo to the number (US) or add it on the website, and it talks you through it on the same call.
 - **Does work you can hear**, like a receptionist: "I'm writing that in your study log now", "Done, I'll call you at four".
-- **Is your study buddy.** "Want me to call you at 4 to finish these?" At four it rings you, and opens with what you wanted to finish. Text CANCEL to stop it.
+- **Is your study buddy.** "Want me to call you at 4 to finish these?" At four it rings you, and opens with what you wanted to finish. Or "want me to call you the evening before your test?": that call quizzes you on exactly what you got wrong. Text CANCEL to stop it.
+- **Follows you when you mix languages.** Say "ngicela ungichazele how do I factorise lokhu" and it keeps listening in English and isiZulu at once, and answers the way you talk.
+- **Lets you teach it back.** Explain your method step by step and it checks every step, names the exact step that went wrong, and asks you to redo just that step.
 - **Remembers, with your yes.** A study log of what you worked on, so the next call starts with a quick warm-up. "Forget me" deletes everything.
 - **Reads the room.** If you say you've had a bad day, sound frustrated, go quiet or the line breaks up, it responds like a kind person would: it listens, checks in, asks you to repeat, or says goodbye if the phone was left on the desk.
 - **Keeps learners safe.** A learner can make an anonymous bullying report on the call and gets a reference number. If someone is in danger, Kopallo gives the emergency number or child helpline first.
@@ -42,10 +44,10 @@ You call Kopallo and read your working out loud, line by line ("two x plus three
 - **Twilio ConversationRelay** handles speech: Deepgram speech-to-text, ElevenLabs voices, interruption detection. Kopallo's server speaks ConversationRelay's WebSocket protocol, including `interrupt` (with `utteranceUntilInterrupt`) and the `language` message for switching languages mid-call.
 - **AWS Lambda** runs everything: one function behind a Function URL (Twilio webhooks) and an API Gateway WebSocket (the live call). **DynamoDB** holds the call state with turn locking, so a newer sentence or an interruption cancels the reply in progress and nothing the caller said is lost. **EventBridge Scheduler** places callbacks at the booked minute, with answering-machine detection.
 - **Free AI models**: Groq first (three models, each with its own free limit), OpenRouter free models as backup (only hosts that don't train on prompts), and Claude on Amazon Bedrock as an optional last choice. If one is rate-limited or slow, the next one answers.
-- **Tools the AI calls**: `check_working` (exact maths), `book_callback` (with a study-buddy topic), `switch_language`, the study log, recap texts, and anonymous reports.
+- **Tools the AI calls**: `check_working` (exact maths), `teach_back` (checks a method explained aloud), `book_callback` (with a study-buddy topic or a quiz), `switch_language` (with a mixed-language mode), the study log, recap texts, and anonymous reports.
 - **Silence handling**: Twilio sends nothing while a caller is quiet, so Kopallo runs its own timer as a short background job that checks the call every 2 seconds and stops as soon as the learner speaks.
 - **Speed**: every reply logs how long the caller waited for the first words, with none of the words, so we can watch latency in CloudWatch without storing what children say.
-- 171 automated tests, including whole simulated calls.
+- 194 automated tests, including whole simulated calls.
 
 ### Challenges we ran into
 

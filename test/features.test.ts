@@ -205,6 +205,7 @@ describe("tutor tools", () => {
       "check_working",
       BOOK_TOOL,
       "switch_language",
+      "teach_back",
       "cancel_callback",
       REMEMBER_TOOL,
       FORGET_TOOL,

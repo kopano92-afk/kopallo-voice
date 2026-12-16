@@ -112,6 +112,7 @@ const WORKING_WORDS: Record<string, string> = {
   file_report: "One moment, I'm filing your report.",
   check_report: "Let me look that report up.",
   switch_language: "One moment, I'm switching language.",
+  teach_back: "Let me check each step you explained.",
 };
 
 export function workingPhrase(toolNames: string[]): string {
@@ -129,11 +130,23 @@ function quote(text: string): string {
   return t.length > MAX_CARRY_QUOTE ? `${t.slice(0, MAX_CARRY_QUOTE)}...` : t;
 }
 
+/**
+ * Starts the heard note when the learner talked over the spoken greeting,
+ * which isn't in the history: the note then says so, instead of quoting a
+ * "last reply" the tutor can't see.
+ */
+export const GREETING_CUT = "greeting:";
+
 /** Everything the next reply has to answer, as one user message. */
 export function buildUserText(state: Pick<CallState, "carry" | "heardNote" | "pending">): string {
   const parts: string[] = [];
   if (state.carry) parts.push(state.carry);
-  if (state.heardNote) {
+  if (state.heardNote.startsWith(GREETING_CUT)) {
+    const heard = state.heardNote.slice(GREETING_CUT.length).trim();
+    parts.push(
+      `(Kopallo note, not said by the learner: the learner started talking during your spoken greeting${heard ? `, after hearing: "${quote(heard)}"` : ""}. Their words below are their first reply: answer them. Don't ask them to repeat unless the words really make no sense.)`,
+    );
+  } else if (state.heardNote) {
     parts.push(
       `(Kopallo note, not said by the learner: the learner started speaking while you were talking, so they only heard this much of your last reply: "${quote(state.heardNote)}")`,
     );

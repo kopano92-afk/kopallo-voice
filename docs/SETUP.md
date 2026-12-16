@@ -318,6 +318,21 @@ The other callback settings, with their defaults, are in `.env.example`.
 
 **Try it:** ring the South African number from a South African cellphone and hang up when it sounds busy; Kopallo should ring within about 5 minutes. On a US call, say "can you call me back in 20 minutes?". Text the US number "call me in 2 minutes".
 
+#### 10f. One US number ringing a South African phone (no South African number)
+
+If you only have the US number and test by having Kopallo ring your South African cellphone, the callback and the quiz callback still work, because a callback rings back on the line the call came from. Do 10a, 10b and 10c as written, then in 10e set only:
+
+| Key | Value |
+|---|---|
+| `CALLBACK_LINES` | The US number only, e.g. `+12723980306` |
+| `SCHEDULER_ROLE_ARN` | The `kopallo-scheduler` role ARN from 10a |
+| `CALLBACK_TARGET_ARN` | The Function ARN from 10a |
+| `MEMORY_DAYS` | `30` (the quiz callback reads the mistakes from the study log and the booking) |
+
+Leave `MISSED_CALL_LINES` unset (it's only for a South African number). Callbacks ring between 07:00 and 20:00 the learner's time; a call booked for 15 minutes or less from now ("call me in 2 minutes") is always allowed, so a late-night demo still works. To allow later bookings, set `CALLBACK_HOURS`, for example `7-21`.
+
+**Try it:** start the call to your phone the same way as before. Near the end, say "call me in 2 minutes and quiz me on what I got wrong". Kopallo should read the booking back; say goodbye and hang up. It rings your phone about 2 minutes after you booked it (not after you hang up), opening with "Ready for a quick quiz on what tripped you up?". If it doesn't ring, look in CloudWatch for `callback_booked` and `callback_failed`.
+
 ### 11. Anonymous bullying reports (optional)
 
 A learner can report bullying on a call. Kopallo takes what happened, where and when, files it after the learner says yes, and reads out an 8-digit reference number. Reports never hold the caller's number, its hash or the call's IDs, and are deleted after 90 days.
