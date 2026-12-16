@@ -10,7 +10,8 @@ import { zoneLabel } from "./words";
 import { LANGUAGE_TIPS, SWITCHABLE_LANGUAGES, choices, findLanguage, languageName } from "./languages";
 import { sendSwitch } from "./languageSwitch";
 import { teachBack } from "./teachBack";
-import { bookReminder, cancelReminder, checkedPractice, packBody, readPackInput, reminderBody, reminderTime, todayFor } from "./studyPack";
+import { bookReminder, bookTexts, cancelReminder, checkedPractice, dailyTexts, packBody, planEvents, readPackInput, reminderBody, reminderTime, todayFor } from "./studyPack";
+import { createPlanLink, deletePlan } from "./planPage";
 
 export const BOOK_TOOL = "book_callback";
 export const CANCEL_TOOL = "cancel_callback";
@@ -45,12 +46,12 @@ export const FEATURE_TOOLS: Tool[] = [
       properties: {
         date: { type: "string", description: "YYYY-MM-DD, from today's date in the Kopallo notes." },
         time: { type: "string", description: "HH:MM, 24-hour, like 16:30." },
-        in_minutes: { type: "integer", minimum: 1, maximum: 120, description: "Instead of date and time, for a call soon." },
+        in_minutes: { type: "integer", minimum: 1, maximum: 120, description: "For a call soon." },
         pick_up: {
           type: "string",
-          description: 'Optional: what to carry on with, a few maths words, like "finish factorising question 4".',
+          description: 'What to carry on with, like "finish factorising question 4".',
         },
-        quiz: { type: "boolean", description: "Optional: true to quiz them on the mistakes in pick_up." },
+        quiz: { type: "boolean", description: "True to quiz them on the mistakes in pick_up." },
       },
       required: [],
       additionalProperties: false,
@@ -69,7 +70,7 @@ export const FEATURE_TOOLS: Tool[] = [
         },
         mix: {
           type: "boolean",
-          description: `Optional: true to mix English with ${SWITCHABLE_LANGUAGES.filter((l) => l.mixable).map((l) => l.name).join(" or ")}.`,
+          description: `True to mix English with ${SWITCHABLE_LANGUAGES.filter((l) => l.mixable).map((l) => l.name).join(" or ")}.`,
         },
       },
       required: ["language"],
@@ -98,8 +99,8 @@ export const FEATURE_TOOLS: Tool[] = [
   },
   {
     name: CANCEL_TOOL,
-    description: "Cancels the learner's booked callback.",
-    input_schema: { type: "object", properties: {}, additionalProperties: false },
+    description: "Cancels the learner's booked callback, or with texts true their reminder texts.",
+    input_schema: { type: "object", properties: { texts: { type: "boolean" } }, additionalProperties: false },
   },
   {
     name: REMEMBER_TOOL,
@@ -117,13 +118,13 @@ export const FEATURE_TOOLS: Tool[] = [
   },
   {
     name: FORGET_TOOL,
-    description: "Deletes the learner's study log, notes and booked callback. Use when they ask you to forget them.",
+    description: "Deletes the learner's log, notes, callback and texts, when they ask you to forget them.",
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
     name: RECAP_TOOL,
     description:
-      "Texts a recap when the call ends, or with a test coming a study pack (plan, practice with answers, reminder). Only after a clear yes. Plain English and maths symbols.",
+      "Texts a recap after the call, or with a test coming a study pack (plan, checked practice, reminders). Only after a clear yes. Plain words and maths.",
     input_schema: {
       type: "object",
       properties: {
@@ -137,6 +138,9 @@ export const FEATURE_TOOLS: Tool[] = [
           description: 'Up to 4, like {"question":"Factorise x^2+7x+12","answer":"(x+3)(x+4)"}',
         },
         reminder: { type: "boolean" },
+        daily_texts: { type: "boolean" },
+        calendar: { type: "boolean" },
+        daily_time: { type: "string", description: "HH:MM they picked" },
       },
       required: ["mistake", "practice_question"],
       additionalProperties: false,
@@ -158,7 +162,7 @@ export const FEATURE_TOOLS: Tool[] = [
   },
   {
     name: READ_LOG_TOOL,
-    description: "Reads the study log, newest first. Use when they ask what they've worked on or how they're doing.",
+    description: "Reads the study log, newest first, when they ask what they've worked on.",
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -286,6 +290,10 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
       }
       case CANCEL_TOOL: {
         if (!state.callerKey || !onPhone(state)) return NOT_AVAILABLE;
+        if (field(input, "texts") === true) {
+          const stopped = await cancelReminder(deps, state.callerKey);
+          return { content: stopped ? "Done: no more reminder texts. Tell them." : "They have no reminder texts booked. Tell them." };
+        }
         const had = await cancelCallback(deps, state.callerKey, "booked");
         return { content: had ? "Cancelled the booked callback." : "There was no booked callback to cancel." };
       }
@@ -311,6 +319,7 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
         await cancelCallback(deps, state.callerKey, "booked");
         await cancelCallback(deps, state.callerKey, "missed");
         await cancelReminder(deps, state.callerKey);
+        await deletePlan(deps, state.callerKey);
         deps.log("learner_forgotten", { connectionId });
         return { content: "Done. Kopallo no longer keeps any notes or callbacks for this learner. Confirm that to them." };
       }
@@ -332,7 +341,7 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
         }
         const zone = zoneOf(state);
         const today = todayFor(deps.now(), zone);
-        const pack = readPackInput(input as Record<string, unknown>, today);
+        const pack = readPackInput(input as Record<string, unknown>, today, { first: cfg.callbackFirstHour, last: cfg.callbackLastHour });
         if (typeof pack === "string") return { content: `INVALID_INPUT: ${pack}.`, isError: true };
         const { kept, dropped } = checkedPractice(pack.practice);
         if (pack.practice.length > 0 && kept.length === 0) {
@@ -341,19 +350,35 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
             isError: true,
           };
         }
-        await store.setRecap(connectionId, packBody(today, pack, kept, mistake, question));
+        // Daily texts need the scheduler; check before promising them, so the page and words match.
+        const textsPossible = pack.dailyTexts && Boolean(state.callerKey && cfg.schedulerRoleArn && cfg.callbackTargetArn);
+        let planUrl: string | null = null;
+        if ((pack.calendar || textsPossible) && state.callerKey) {
+          planUrl = await createPlanLink(deps, { callerKey: state.callerKey, zone, events: planEvents(today, pack, kept, question, zone, deps.now()) });
+        }
+        await store.setRecap(connectionId, packBody(today, pack, kept, mistake, question, planUrl));
         let reminderWords = "";
-        if (pack.reminder && pack.testDate && state.callerKey) {
+        let dailyCount = 0;
+        if (pack.dailyTexts && state.callerKey) {
+          const texts = dailyTexts(today, pack, kept, mistake, question, zone, deps.now(), planUrl);
+          dailyCount = textsPossible ? await bookTexts(deps, { callerKey: state.callerKey, learner, texts }) : 0;
+          reminderWords =
+            dailyCount > 0
+              ? ` ${dailyCount} daily reminder text${dailyCount === 1 ? " is" : "s are"} booked, at ${pack.dailyTime} their time from ${sayWhen(texts[0].at, zone)}. Tell them, and that replying STOP${planUrl ? ", or the stop button on their plan link," : ""} ends them.`
+              : " The daily texts couldn't be booked: say so, kindly.";
+        } else if (pack.reminder && pack.testDate && state.callerKey) {
           const at = reminderTime(pack.testDate, zone, deps.now());
           const booked = at !== null && (await bookReminder(deps, { callerKey: state.callerKey, learner, dueAt: at, body: reminderBody(mistake) }));
           reminderWords = booked
             ? ` A reminder text is booked for ${sayWhen(at as number, zone)}. Tell them, and that texting STOP cancels it.`
             : " The reminder text couldn't be booked: say so, kindly.";
         }
-        deps.log("study_pack_saved", { days: pack.testDate ? daysBetween(today, pack.testDate) : 0, topics: pack.topics.length, practice: kept.length, dropped, reminder: reminderWords.startsWith(" A reminder") });
+        deps.log("study_pack_saved", { days: pack.testDate ? daysBetween(today, pack.testDate) : 0, topics: pack.topics.length, practice: kept.length, dropped, reminder: reminderWords.includes("booked") && !reminderWords.includes("couldn't") });
+        if (pack.dailyTexts || pack.calendar) deps.log("study_plan_booked", { dailyTexts: dailyCount, calendar: Boolean(planUrl && pack.calendar) });
         const droppedWords = dropped > 0 ? ` ${dropped} practice question${dropped === 1 ? "" : "s"} didn't check out with the maths checker, so ${dropped === 1 ? "it was" : "they were"} left off.` : "";
+        const calendarWords = pack.calendar ? (planUrl ? " The text has a private link to their plan, which adds it to their phone calendar." : " The calendar link couldn't be made, since no plan day is left.") : "";
         return {
-          content: `Saved. When the call ends Kopallo texts the study pack: a plan to the test, ${kept.length} checked practice question${kept.length === 1 ? "" : "s"} with answers.${droppedWords}${reminderWords} Tell the learner what's coming.`,
+          content: `Saved. When the call ends Kopallo texts the study pack: a plan to the test, ${kept.length} checked practice question${kept.length === 1 ? "" : "s"} with answers.${droppedWords}${calendarWords}${reminderWords} Tell the learner what's coming.`,
         };
       }
       case LOG_TOOL: {

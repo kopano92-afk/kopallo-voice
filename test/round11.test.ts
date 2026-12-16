@@ -107,6 +107,9 @@ describe("study plan", () => {
       topics: ["fractions"],
       practice: [],
       reminder: false,
+      dailyTime: null,
+      dailyTexts: false,
+      calendar: false,
     });
   });
 });
@@ -209,7 +212,7 @@ describe("study pack on a call (agent work for the learner)", () => {
   it("tells the tutor to offer the pack when a test is coming", async () => {
     const { t } = await onCall();
     const state = (await t.store.getCall("c1"))!;
-    expect(state.carry).toContain("want me to text you a plan up to your test and a few practice questions with answers, and a reminder the night before?");
+    expect(state.carry).toContain("want me to text you a plan up to your test and a few practice questions with answers, and a short reminder text each day at a time you pick?");
   });
 });
 
