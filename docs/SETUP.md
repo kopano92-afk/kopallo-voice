@@ -90,14 +90,14 @@ The same `CallState` permissions also keep the AI routes' daily counts and rest 
 
 ### 6. The AI that answers (free keys)
 
-Kopallo needs at least one of these. Groq alone is enough for a demo; OpenRouter adds a backup. Creating each account, and accepting its terms, is yours to do. All of them need the account holder to be 18 or older.
+Kopallo needs at least one of these. Groq alone works, but its free limits are low, so add Cerebras (6f) as a backup; OpenRouter is a third. Creating each account, and accepting its terms, is yours to do. Groq and OpenRouter need the account holder to be 18 or older; Cerebras needs 13 or the age of digital consent in your country.
 
 #### 6a. Groq (main, free)
 
 1. Open **console.groq.com** and sign in (Google or email). No card is needed for the free tier.
 2. Left menu → **API Keys** → **Create API Key** → name it `kopallo-voice` → **Submit**. Copy the key (starts `gsk_`). It's shown once; keep it in your notes file, never in the repo.
 3. Optional but good for children's calls: open **Settings** → **Data Controls** and turn on **Zero Data Retention** if your account offers it, so Groq keeps no copy of requests.
-4. To see your free limits: left menu → **Settings** → **Limits**. On 13 December 2026 the free tier was about 30 requests a minute, 1,000 a day and 8,000 tokens a minute for each of `qwen/qwen3.8-27b`, `openai/gpt-oss-120b` and `openai/gpt-oss-20b`. If a model has gone, pick another one from that page that supports tools, and set `AI_ROUTES` (6d).
+4. To see your free limits: left menu → **Settings** → **Limits**. On 16 December 2026 the free tier was about 10 requests a minute, 100 a day and 8,000 tokens a minute for each of `qwen/qwen3.8-27b`, `openai/gpt-oss-120b` and `openai/gpt-oss-20b`. If a model has gone, pick another one from that page that supports tools, and set `AI_ROUTES` (6d).
 
 #### 6b. OpenRouter (backup, optional)
 
@@ -117,6 +117,7 @@ Lambda → `kopallo-voice` → **Configuration** → **Environment variables** �
 | Key | Value |
 |---|---|
 | `GROQ_API_KEY` | The Groq key from 6a |
+| `CEREBRAS_API_KEY` | The Cerebras key from 6f (optional, recommended) |
 | `OPENROUTER_API_KEY` | The OpenRouter key from 6b (optional) |
 
 With just these keys Kopallo uses every free route that has a key, in the order in the README. To choose the order yourself, add `AI_ROUTES`, for example `groq:qwen/qwen3.8-27b,groq:openai/gpt-oss-120b,openrouter:openrouter/free`. Photos and booking texts use `AI_VISION_ROUTES` (default `groq:qwen/qwen3.8-27b`, then OpenRouter). **Save**.
@@ -140,6 +141,24 @@ Only if Bedrock works on your account (model access granted and quotas above 0).
 ```
 
 Then end `AI_ROUTES` with `,bedrock` (and `AI_VISION_ROUTES` too, if you want Claude to read photos when Groq can't). Bedrock is billed per use on your AWS account; `BEDROCK_DAILY_CAP` limits requests a day.
+
+#### 6f. Cerebras (backup, recommended)
+
+Cerebras answers when Groq is at its limit. Its terms (effective 27 August 2024) say it may not use what you send to train or fine-tune models.
+
+1. Open **cloud.cerebras.ai** and sign in (Google, GitHub or email).
+2. Left menu → **API Keys** → **Generate API Key** → name it `kopallo-voice` → **Generate**. Click the copy icon. The key starts `csk-`; keep it in your notes file, never in the repo.
+3. Lambda → `kopallo-voice` → **Configuration** → **Environment variables** → **Edit** → **Add environment variable** → Key `CEREBRAS_API_KEY`, Value the key → **Save**.
+
+With the key set, Kopallo tries Groq, then Cerebras (`qwen-3.8-27b`, then `gpt-oss-120b`), then OpenRouter. Without it, Cerebras is skipped. The free tier's limits (16 December 2026) were about 300 requests a minute for `qwen-3.8-27b` and 5 a minute for `gpt-oss-120b`. Cerebras offers a trial credit that asks for a card; that's your decision and isn't needed. `CEREBRAS_DAILY_CAP` (0, no cap) limits requests a day.
+
+#### 6g. Other AI settings (optional)
+
+| Key | Default | What it does |
+|---|---|---|
+| `AI_MAX_TOKENS` | `600` | Most tokens a reply may use. Fewer means each request counts less against the per-minute token limit. |
+| `AI_RATE_WAIT_SECONDS` | `12` | When every route is at its limit, how long Kopallo waits for one to free up before saying it'll answer in a few seconds. |
+| `LOG_SPEECH` | `false` | `true` adds the first 120 characters of what the learner said and what Kopallo said to each `turn_summary` log line. Use it only for a test call with an adult, then set it back, because it keeps a child's words in the logs. |
 
 ---
 
@@ -421,8 +440,8 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | Greeting plays, then silence, or "sorry" every time | Look for `ai_all_failed` and the `ai_route_failed` lines just before it. |
 | `ai_route_failed` with `kind` `auth` (and `ai_auth_failed`) | The key is wrong or was deleted: create a new one (6a, 6b). That route rests 10 minutes. |
 | `ai_route_failed` with `kind` `rate` | A free limit was reached; Kopallo moved to the next route. Many in a row means you need another route or a paid plan. |
-| `ai_rate_wait` | Every route was at its limit, so Kopallo said "One moment" and waited the `ms` shown for one to free up. Often this means it's worth adding a free OpenRouter key (6b) as a second provider. |
-| `ai_all_failed` right after `ai_rate_wait` | No route freed up within `AI_RATE_WAIT_SECONDS`. Add OpenRouter (6b), or wait a minute between test calls. |
+| `ai_rate_wait` | Every route was at its limit, so Kopallo said "Give me a second" and waited the `ms` shown for one to free up. Adding Cerebras (6f) mostly stops this. |
+| `ai_all_failed` | No route could answer. `tried` lists them and `resting` says which were at a limit. The caller heard "I'm a bit slow, give me a few seconds"; look for `busy_retry` just after, which shows whether the answer came. |
 | The call connects and the greeting plays, but nothing the caller says gets an answer, and no `turn_` lines appear | The Lambda permission for the `$default` route is missing (step 4, item 8). |
 | `language_followed` | The learner spoke another language and Kopallo switched the call to it, shown as `from` and `to`. |
 | `language_follow_failed` | Kopallo couldn't read or switch the call's language; it answered in the old one. Check the `relay_error` or `language_switch_failed` line near it. |
@@ -430,7 +449,7 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | `ai_route_failed` with `kind` `bad-request` | The model refused the request's shape (often a tool schema). Try another model in `AI_ROUTES`. |
 | `ai_route_capped` | That route's daily cap was reached (`GROQ_DAILY_CAP`, `OPENROUTER_DAILY_CAP`). |
 | `turn_model_error` with `AiStreamBroken` | The reply broke after Kopallo had started speaking; the caller heard a short sorry and can say it again. |
-| `unhandled_error` saying a route `needs GROQ_API_KEY` | `AI_ROUTES` names a provider whose key isn't set (6d). |
+| `unhandled_error` saying a route `needs GROQ_API_KEY` (or `CEREBRAS_API_KEY`) | `AI_ROUTES` names a provider whose key isn't set (6d, 6f). |
 | `unhandled_error` with `Missing required environment variable` | Add that variable in step 7. |
 | Photos are ignored | The texting phone isn't US or Canadian, the number isn't in `PHOTO_TEXT_NUMBERS`, or `MAX_PHOTOS_PER_CALL` was reached. |
 | Tool errors mentioning `eager_input_streaming` | Set `EAGER_TOOL_STREAMING` to `false`. |
@@ -455,6 +474,24 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | `quiet_job_failed` | The Lambda couldn't start its own background run: check the `lambda:InvokeFunction` permission from step 5. The call still works, without the quiet check. |
 | Calls cut out with Lambda `TooManyRequestsException` (throttling) | The account's Lambda concurrency limit is low (see step 7). Ask for more, or set `QUIET_SECONDS` to `0`. |
 | Kopallo asks "is everything okay?" too often | The learner's words matched a hint (README, "Reading the room"). Set `MOOD_CUES` to `false` to stop the hints. |
+
+### Reading one call in CloudWatch
+
+Search the log group for these words (CloudWatch → **Log groups** → `/aws/lambda/kopallo-voice` → **Search log group**, then type a word in the filter box):
+
+| Word | One line per | What it tells you |
+|---|---|---|
+| `turn_summary` | turn | `outcome`, `route` (which model answered), `toolsOffered`, `toolsCalled`, `historyStored`, `historySent`, `language`; with `LOG_SPEECH=true`, also `heard` and `said` |
+| `ai_answer` | AI reply | `route`, `ms`, `promptChars`, `estPromptTokens`, `maxTokens`, and `after` (routes that failed first) |
+| `ai_route_failed` | failed try | `route`, `kind` (`rate`, `auth`, `timeout`...), `status`, `retryAfterSec`, `limit` |
+| `ai_all_failed` | turn no AI could answer | `tried`, `resting` |
+| `busy_retry` | retry after "give me a few seconds" | `round` and `outcome` (`answered`, `still-busy`, `spoke`) |
+| `flow_done` | learner line | which code path answered without the AI (`goodbye`, `checkback`, `watch`, `note`, or `none`) |
+| `goodbye_heard`, `call_goodbye_end` | goodbye | Kopallo heard a goodbye and hung up |
+| `flow_time_ask`, `flow_offer`, `flow_offer_answer`, `flow_check_back`, `flow_timer` | "give me time" | the offer, the yes or no, and the booked call-back or quiet timer |
+| `check_back_booked` | call-back | the check-back call was booked |
+| `flow_practice_ask`, `practice_texted` | practice questions | the questions made and whether they were texted |
+| `prompt_lang` | learner line | the language Twilio's listener reported for that line |
 
 ## Adding the physics checker
 

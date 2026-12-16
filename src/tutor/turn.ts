@@ -14,6 +14,7 @@ import { cueNote, earlierLearnerLines, readCues } from "./cues";
 import { FEATURE_TOOLS, FEATURE_TOOL_NAMES, type ToolRunner } from "../features/tools";
 import type { LanguageFollower } from "../features/languageFollow";
 import { cleanReply, stripSelfTalk } from "./selfTalk";
+import { lastAssistantText, pickTools } from "./toolPick";
 
 /**
  * Streams one Claude reply. `onText` gets each piece of visible text as it
@@ -35,6 +36,8 @@ export interface TurnSettings {
   maxCallSeconds: number;
   /** Read how the learner may feel from their words and give the tutor a hint. */
   moodCues: boolean;
+  /** Put the first 120 characters heard and said in each turn_summary log (LOG_SPEECH=true, off by default). */
+  logSpeech?: boolean;
 }
 
 /** A hint added to one message of the request only (never to the stored history). */
@@ -59,7 +62,12 @@ export interface TurnDeps {
   followLanguage?: LanguageFollower;
 }
 
-export type TurnOutcome = "answered" | "superseded" | "gone" | "busy" | "empty" | "refused" | "error" | "ended";
+/**
+ * "unavailable": every AI route was rate-limited or down, so Kopallo said it
+ * would come back to the learner's words, kept them, and the caller starts a
+ * short wait that answers them (a "busy" quiet job).
+ */
+export type TurnOutcome = "answered" | "superseded" | "gone" | "busy" | "empty" | "refused" | "error" | "unavailable" | "ended";
 
 export const MAX_TOOL_ROUNDS = 4;
 export const MAX_TOKENS = 2048;
@@ -71,6 +79,19 @@ const WATCH_MS = 400;
 
 export const FALLBACK_REFUSAL = "Sorry, I can't help with that one. Let's get back to your maths.";
 export const FALLBACK_ERROR = "Sorry, I lost my train of thought there. Could you say that again?";
+/**
+ * Said when every AI route is busy (free per-minute limits). The learner's
+ * words are kept, and Kopallo answers them a few seconds later without
+ * being asked again. In live test 3 the learner heard FALLBACK_ERROR on
+ * nearly every turn, which sounded like Kopallo kept forgetting them.
+ */
+export const BUSY_WORDS: Record<string, string> = {
+  "af-ZA": "Jammer, ek is bietjie stadig nou. Gee my 'n paar sekondes, dan antwoord ek jou.",
+  "zu-ZA": "Uxolo, ngihamba kancane manje. Ngipha imizuzwana embalwa, ngizokuphendula.",
+};
+export const BUSY_DEFAULT = "Sorry, I'm a bit slow right now. Give me a few seconds and I'll answer what you said.";
+/** Starts the carry kept when the AI was busy, so the busy wait knows there is something to answer. */
+export const BUSY_CARRY_HEAD = "(Kopallo note, not said by the learner: the AI was busy, so you haven't answered this yet.";
 
 /**
  * Said when the AI is busy for a few seconds (a free per-minute limit) so the
@@ -81,7 +102,7 @@ export const HOLD_WORDS: Record<string, string> = {
   "zu-ZA": "Ngicela umzuzwana. ",
   "tn-ZA": "Ema motsotso. ",
 };
-export const HOLD_DEFAULT = "One moment. ";
+export const HOLD_DEFAULT = "Give me a second. ";
 
 /** Every note about a quiet line starts with this, so a turn that also has the learner's words can drop it. */
 export const QUIET_NOTE_HEAD = "(Kopallo note, quiet line, not said by the learner:";
@@ -117,6 +138,18 @@ const WORKING_WORDS: Record<string, string> = {
   set_timer: "Sure. ",
   practice_questions: "Let me write and check those questions.",
 };
+
+/**
+ * Tools that one of Kopallo's own notes this turn needs on top of the learner's words.
+ * Matches only the notes the call flows add, never the first note of a call, which names
+ * every feature and would offer every tool.
+ */
+function extraToolsFor(userText: string): string[] {
+  const out: string[] = [];
+  if (/the learner asked for \d+ practice questions?/i.test(userText)) out.push("practice_questions");
+  if (/Kopallo can call back within|book a call for later/i.test(userText)) out.push("book_callback", "set_timer");
+  return out;
+}
 
 export function workingPhrase(toolNames: string[]): string {
   for (const n of toolNames) if (WORKING_WORDS[n]) return WORKING_WORDS[n];
@@ -167,6 +200,8 @@ export function buildParams(
   stored: MessageParam[],
   allowTools: boolean,
   cue: RequestCue | null = null,
+  /** The feature tools to offer (check_working always goes). Null offers every tool. */
+  toolNames: ReadonlySet<string> | null = null,
 ): MessageCreateParamsNonStreaming {
   // A mood hint goes on a copy of this turn's learner message, in every tool
   // round of the turn, and is never saved with the call.
@@ -198,7 +233,7 @@ export function buildParams(
     model: settings.model,
     max_tokens: MAX_TOKENS,
     system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
-    tools: [checkTool(settings.eagerToolStreaming), ...FEATURE_TOOLS],
+    tools: [checkTool(settings.eagerToolStreaming), ...(toolNames ? FEATURE_TOOLS.filter((t) => toolNames.has(t.name)) : FEATURE_TOOLS)],
     tool_choice: allowTools ? { type: "auto" } : { type: "none" },
     thinking: settings.thinking === "disabled" ? { type: "disabled" } : { type: "adaptive" },
     output_config: { effort: settings.effort },
@@ -312,6 +347,10 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
     if (note) notes.push(note);
   }
   const cue: RequestCue | null = notes.length ? { index: state.history.length, text: notes.join("\n") } : null;
+  // Only the tools this turn may need, so each request stays small (free per-minute token limits).
+  const offered = pickTools(`${said} ${state.carry}`, lastAssistantText(state.history), extraToolsFor(userText));
+  const toolsCalled: string[] = [];
+  let route: string | null = null;
   const controller = new AbortController();
   const chunker = new SpeechChunker();
   let superseded = false;
@@ -360,10 +399,10 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
       });
   }, WATCH_MS);
 
-  let outcome: "answered" | "refused" | "error" = "answered";
+  let outcome: "answered" | "refused" | "error" | "unavailable" = "answered";
   try {
     for (let round = 0; ; round++) {
-      const params = buildParams(settings, messages, round < MAX_TOOL_ROUNDS, cue);
+      const params = buildParams(settings, messages, round < MAX_TOOL_ROUNDS, cue, offered);
       let roundSpoke = false;
       rounds = round + 1;
       const askedAt = deps.now();
@@ -387,6 +426,8 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
         },
       );
 
+      route = typeof message.model === "string" ? message.model : route;
+      for (const b of message.content) if (b.type === "tool_use") toolsCalled.push(b.name);
       if (message.stop_reason === "refusal") {
         outcome = "refused";
         break;
@@ -416,7 +457,8 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
     }
   } catch (err) {
     if (!superseded && !gone) {
-      outcome = "error";
+      // Every AI busy, before any words of this reply: keep the words and come back to them.
+      outcome = err instanceof Error && err.name === "AiUnavailable" && !spoken.trim() ? "unavailable" : "error";
       deps.log("turn_model_error", { connectionId, error: err instanceof Error ? err.name : "unknown" });
     }
   } finally {
@@ -428,7 +470,14 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
       speak(stripSelfTalk(chunker.flush() ?? ""), true);
     } else {
       chunker.flush();
-      speak(outcome === "refused" ? FALLBACK_REFUSAL : FALLBACK_ERROR, true);
+      speak(
+        outcome === "refused"
+          ? FALLBACK_REFUSAL
+          : outcome === "unavailable"
+            ? (language && BUSY_WORDS[language]) || BUSY_DEFAULT
+            : FALLBACK_ERROR,
+        true,
+      );
     }
   }
   await chain;
@@ -441,6 +490,20 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
     aiFirstTextMs,
     totalMs: deps.now() - started,
     rounds,
+  });
+  // One line per turn for CloudWatch: which AI answered, which tools were offered and called, how long the history is.
+  deps.log("turn_summary", {
+    connectionId,
+    outcome: gone ? "gone" : superseded ? "superseded" : outcome,
+    route,
+    rounds,
+    toolsOffered: ["check_working", ...offered],
+    toolsCalled,
+    historyStored: state.history.length,
+    historySent: messages.length,
+    language,
+    heardWords: said.trim() ? said.trim().split(/\s+/).length : 0,
+    ...(settings.logSpeech ? { heard: said.slice(0, 120), said: spoken.slice(0, 120) } : {}),
   });
 
   if (gone) {
@@ -469,6 +532,14 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
     });
     deps.log("turn_refused", { connectionId });
     return "refused";
+  }
+
+  if (outcome === "unavailable") {
+    await store.release(connectionId, turnId, {
+      // Everything this turn had, kept whole (call notes included), so nothing they said is lost.
+      carry: `${BUSY_CARRY_HEAD} You told them you'd answer in a few seconds. Answer it now, and don't ask them to say it again. It was:)\n${userText}`,
+    });
+    return "unavailable";
   }
 
   if (outcome === "error") {

@@ -6,7 +6,7 @@ import type {
 } from "@anthropic-ai/sdk/resources/messages";
 
 /**
- * Groq and OpenRouter speak OpenAI's Chat Completions format. The tutor keeps
+ * Groq, Cerebras and OpenRouter speak OpenAI's Chat Completions format. The tutor keeps
  * its conversation in Claude's Messages format (so stored calls stay the same
  * whichever AI answered), and this file converts each request out and each
  * streamed reply back.
@@ -15,7 +15,7 @@ import type {
 export type FetchFn = (input: string, init: RequestInit) => Promise<Response>;
 
 export interface CompatProvider {
-  name: "groq" | "openrouter";
+  name: "groq" | "cerebras" | "openrouter";
   /** The Chat Completions endpoint. */
   url: string;
   apiKey: string;
@@ -37,6 +37,28 @@ export function groqProvider(apiKey: string): CompatProvider {
       // GPT-OSS takes include_reasoning instead of reasoning_format.
       if (model.startsWith("openai/gpt-oss")) return { reasoning_effort: "low", include_reasoning: false };
       if (model.startsWith("qwen/")) return { reasoning_effort: "none", reasoning_format: "hidden" };
+      return {};
+    },
+  };
+}
+
+/**
+ * Cerebras (api.cerebras.ai), OpenAI-compatible. Its terms (checked 16
+ * December 2026) let an app serve end users of any age, need the account
+ * holder to be 13 or older, and don't let Cerebras train on what is sent.
+ * It counts max_completion_tokens against the per-minute limit before a
+ * request runs, so that is always sent (small).
+ */
+export function cerebrasProvider(apiKey: string): CompatProvider {
+  return {
+    name: "cerebras",
+    url: "https://api.cerebras.ai/v1/chat/completions",
+    apiKey,
+    maxTokensField: "max_completion_tokens",
+    extra(model) {
+      // No long reasoning before the first spoken word.
+      if (model.startsWith("qwen")) return { reasoning_effort: "none" };
+      if (model.startsWith("gpt-oss")) return { reasoning_effort: "low" };
       return {};
     },
   };
@@ -72,6 +94,8 @@ export class RouteError extends Error {
     readonly status: number | null,
     readonly retryAfterSec: number | null,
     public spoke = false,
+    /** On a 429, which limit ran out when the headers say: "requests" (Groq's is per day) or "tokens" (per minute). */
+    readonly limit: "requests" | "tokens" | null = null,
   ) {
     super(`AI route failed: ${kind}${status ? ` (${status})` : ""}`);
     this.name = "RouteError";
@@ -95,6 +119,15 @@ export function parseResetDuration(v: string | null): number | null {
   if (!m || !(m[1] || m[2] || m[3] || m[4])) return null;
   const secs = Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0) + Number(m[4] ?? 0) / 1000;
   return Number.isFinite(secs) ? secs : null;
+}
+
+/** Which limit a 429 hit, from Groq-style x-ratelimit headers; null when they aren't sent. */
+export function limitHit(res: Response): "requests" | "tokens" | null {
+  const req = res.headers.get("x-ratelimit-remaining-requests");
+  const tok = res.headers.get("x-ratelimit-remaining-tokens");
+  if (req !== null && req.trim() === "0") return "requests";
+  if (tok !== null) return "tokens";
+  return null;
 }
 
 /**
@@ -387,7 +420,7 @@ async function send(provider: CompatProvider, body: Record<string, unknown>, sig
   if (!res.ok) {
     // The body can echo the request, so it is never read into logs.
     await res.body?.cancel().catch(() => undefined);
-    throw new RouteError(kindForStatus(res.status), res.status, retryAfter(res));
+    throw new RouteError(kindForStatus(res.status), res.status, retryAfter(res), false, res.status === 429 ? limitHit(res) : null);
   }
   return res;
 }

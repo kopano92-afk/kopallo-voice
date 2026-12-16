@@ -10,7 +10,7 @@ import { DynamoCallStore } from "./store/dynamo";
 import type { CallStore } from "./store/types";
 import { makeLanguageFollower } from "./features/languageFollow";
 import { AiChain } from "./ai/chain";
-import { groqProvider, openRouterProvider } from "./ai/openaiCompat";
+import { cerebrasProvider, groqProvider, openRouterProvider } from "./ai/openaiCompat";
 import { bedrockBackend } from "./tutor/claude";
 import type { TurnDeps } from "./tutor/turn";
 import type { ImageType, PhotoReading } from "./tutor/vision";
@@ -34,7 +34,8 @@ export type Job =
   /** The thinking timer the learner asked for: ends the timer `id` and has the tutor check back. */
   | { kind: "timer"; connectionId: string; id: string };
 
-export type QuietReason = "greeting" | "reply" | "interrupt";
+/** "busy": the AI was rate-limited, so Kopallo said it would come back to the learner's words, and does so after a short wait. */
+export type QuietReason = "greeting" | "reply" | "interrupt" | "busy";
 
 /** Everything the handlers need, so tests can swap in fakes. */
 export interface AppContext {
@@ -78,11 +79,12 @@ export function appContext(): AppContext {
     fetchFn: (input, init) => fetch(input, init),
     compat: {
       ...(cfg.groqApiKey ? { groq: groqProvider(cfg.groqApiKey) } : {}),
+      ...(cfg.cerebrasApiKey ? { cerebras: cerebrasProvider(cfg.cerebrasApiKey) } : {}),
       ...(cfg.openrouterApiKey ? { openrouter: openRouterProvider(cfg.openrouterApiKey, cfg.openrouterAllowTraining) } : {}),
     },
     // Bedrock is only reached when a route names it, so its client is made lazily.
     bedrock: [...cfg.aiRoutes, ...cfg.aiVisionRoutes].some((r) => r.provider === "bedrock") ? bedrockBackend() : null,
-    dailyCaps: { groq: cfg.groqDailyCap, openrouter: cfg.openrouterDailyCap, bedrock: cfg.bedrockDailyCap },
+    dailyCaps: { groq: cfg.groqDailyCap, cerebras: cfg.cerebrasDailyCap, openrouter: cfg.openrouterDailyCap, bedrock: cfg.bedrockDailyCap },
     firstByteMs: cfg.aiFirstTokenMs,
     historyMessages: cfg.aiHistoryMessages,
     rateWaitMs: cfg.aiRateWaitSeconds * 1000,
@@ -169,6 +171,7 @@ export function appContext(): AppContext {
         eagerToolStreaming: cfg.eagerToolStreaming,
         maxCallSeconds: cfg.maxCallSeconds,
         moodCues: cfg.moodCues,
+        logSpeech: cfg.logSpeech,
       },
       now: () => Date.now(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),

@@ -53,7 +53,7 @@ const WORDS: Record<DetectedCode, ReadonlySet<string>> = {
     "ek nie wat die jy jou julle hoe maar verstaan asseblief dankie nou getal getalle negatief positief wiskunde het sal hierdie daardie daar omdat antwoord vraag nee goed baie van dit waar wanneer hoekom kan moet gaan praat afrikaans ons hulle iets niks weet dink vergelyking faktore oplos gelyk vir uit eers gee kry bietjie regtig reg verkeerd toets vrydag vandag skool huiswerk wil 'n is".split(" "),
   ),
   zu: new Set(
-    "yebo cha angazi ngiyabonga siyabonga sawubona ngicela kodwa manje impendulo inombolo izinombolo uma lokhu yini kanjani kungani ngoba futhi kahle kakhulu ngiyaqonda angiqondi isizulu ukuthi mina wena thina sicela umbuzo izibalo namhlanje kusasa isikole umsebenzi ukuhlola kuphi unjani ngiyaphila ngubani ngani phinda lapho khona".split(" "),
+    "yebo cha angazi ngiyabonga siyabonga sawubona ngicela kodwa manje impendulo inombolo izinombolo uma lokhu yini kanjani kungani ngoba futhi kahle kakhulu ngiyaqonda angiqondi isizulu ukuthi mina wena thina sicela umbuzo izibalo namhlanje kusasa isikole umsebenzi ukuhlola kuphi unjani ngiyaphila ngubani ngani phinda lapho khona ngicela ngisize siza usizo funda bala isibalo izibalo ukubala hhayi hayi kulungile unjani ngikhona nami wena yena bona kancane khuluma lapha lana ini nini kanjani zama angiqondi ngiyezwa qonda chaza ngichazele ngiqedile sengiqedile nje lokho yilokho yilo kunjalo impela ngempela akukho akunjalo ngifuna ngizama sesha ngiyacela uthisha bheka".split(" "),
   ),
   tn: new Set(
     "ke go gore jang eng batla kopa dumela dumelang leboga nnyaa ee fela thata tlhaloganya karabo palo dipalo rra mma sentle sekolo jaanong bua setswana gompieno kamoso potso tiro thuso rona nna ga le re ka".split(" "),
@@ -63,7 +63,7 @@ const WORDS: Record<DetectedCode, ReadonlySet<string>> = {
 };
 
 /** isiZulu verb forms that the word list can't hold: "ngifuna", "angikwazi", "ukubala". */
-const ZULU_FORMS = /^(?:ngi|angi|sengi|ngizo|uku)[a-z]{3,}$/;
+const ZULU_FORMS = /^(?:ngi|angi|sengi|ngizo|uku|siya|uya|baya|kuya|niya|ziya|liya|angisa|asi|awu)[a-z]{3,}$/;
 /** Setswana word starts that English and isiZulu don't use: "tlhaloganya", "tshwanetse". */
 const TSWANA_FORMS = /^(?:tlha|tsh|ntsh)[a-z]{3,}$/;
 
@@ -259,7 +259,7 @@ export function makeLanguageFollower(deps: LanguageFollowDeps): LanguageFollower
     const mixed = words ? detectMix(words) : null;
     const mixTarget = mixed ? codeFor(cfg, mixed) : null;
     let detected = words && !mixTarget ? detectLanguage(words) : null;
-    if (!detected && !mixTarget && st.heard !== null && st.mix && wordsOf(words).length >= 3) {
+    if (!detected && !mixTarget && st.heard !== null && st.mix && wordsOf(words).length >= 2) {
       // Mixed listening: Twilio says which language it heard.
       const tag = await deps.store.getRecord(heardTagKey(connectionId), Math.floor(deps.now() / 1000));
       detected = tagLanguage(typeof tag?.lang === "string" ? tag.lang : null);

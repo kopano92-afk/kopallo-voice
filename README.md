@@ -45,18 +45,23 @@ Caller ──phone or browser──▶ Twilio ──POST /voice──▶ Lambda 
 Kopallo keeps one conversation format and can send each request to several AI providers, tried in order (`AI_ROUTES`). A route is one provider and one model.
 
 1. **Groq, free tier** (default first): `qwen/qwen3.8-27b`, then `openai/gpt-oss-120b`, then `openai/gpt-oss-20b`. Groq's free limits are per model, so three models give three times the room. All three take tools; qwen also reads photos.
-2. **OpenRouter, free models** (optional backup): `openrouter/free` picks a free model that supports tools. By default Kopallo asks OpenRouter to use only hosts that don't keep or train on prompts, which leaves fewer free models.
-3. **Claude Haiku 5.5 on Amazon Bedrock** (optional last): only when `AI_ROUTES` lists `bedrock`, or when no free key is set.
+2. **Cerebras** (backup, only when `CEREBRAS_API_KEY` is set): `qwen-3.8-27b`, then `gpt-oss-120b`. Both take tools. Its terms don't let Cerebras train on what Kopallo sends.
+3. **OpenRouter, free models** (optional backup): `openrouter/free` picks a free model that supports tools. By default Kopallo asks OpenRouter to use only hosts that don't keep or train on prompts, which leaves fewer free models.
+4. **Claude Haiku 5.5 on Amazon Bedrock** (optional last): only when `AI_ROUTES` lists `bedrock`, or when no free key is set.
 
 A route is skipped for a while when it's rate-limited (as long as the provider's `retry-after` or reset headers say), rejects the key (10 minutes), fails or says nothing for 7 seconds (20 seconds), and once it reaches its daily cap (`GROQ_DAILY_CAP` 900, `OPENROUTER_DAILY_CAP` 45 requests per model). The skip is stored in DynamoDB, so every Lambda run skips it. If a reply fails after Kopallo has started speaking, it doesn't restart on another model (that would repeat or contradict itself); the caller hears a short sorry and can say it again.
 
-When every route is at its per-minute limit at once, Kopallo doesn't give up straight away. If one frees up within `AI_RATE_WAIT_SECONDS` (8 by default), it says "One moment" once, in the call's language, waits, and answers. Only if none frees up in time does the caller hear the sorry line.
+A route that answers "too many requests" is skipped for the rest of that turn, so one busy provider never costs more than one try. When every route is at its per-minute limit at once, Kopallo says "Give me a second" once, in the call's language, and waits up to `AI_RATE_WAIT_SECONDS` (12 by default) for one to free up. If none does, the caller never hears "say that again": Kopallo says it's a bit slow and will answer in a few seconds, keeps their words, and answers them about 8 seconds later (twice at most).
 
-Free limits fit a judges' demo, not a school: Groq's free tier allows about 30 requests a minute, 1,000 a day and 8,000 tokens a minute per model, and a Kopallo request is about 3,000 to 4,000 tokens, so expect a few calls at once at most. Long calls send the first note and the latest 12 messages (`AI_HISTORY_MESSAGES`) to stay under the token limit; anything the learner said in the dropped turns (their name, grade, test day) goes along in a short note, so Kopallo still knows it. Replies are capped at `AI_MAX_TOKENS` (1000).
+The steps that matter most don't need the AI at all: goodbye and hang-up, "give me time" with the offer to hang up and call back, and practice questions on solving equations, factorising and quadratics (made and checked by code, with the offer to text them). See docs/FEATURES.md.
+
+Each request only carries the tools its turn needs (the learner's words pick them), so a plain maths turn sends one tool instead of all of them, about a third of the old size.
+
+Free limits fit a judges' demo, not a school: on 16 December 2026 Groq's free tier allowed about 10 requests a minute, 100 a day and 8,000 tokens a minute per model, so expect one call at a time. Long calls send the first note and the latest 12 messages (`AI_HISTORY_MESSAGES`) to stay under the token limit; anything the learner said in the dropped turns (their name, grade, test day) goes along in a short note, so Kopallo still knows it. Replies are capped at `AI_MAX_TOKENS` (1000).
 
 **Google Gemini is left out on purpose.** The Gemini API's terms say it may not be used in a service that is directed at, or likely to be used by, people under 18, paid or free, and Kopallo is for school learners.
 
-**Children's data.** Groq's terms say it doesn't train on prompts or answers. Some free OpenRouter models are hosted by companies that log prompts or train on them; Kopallo turns that off unless `OPENROUTER_ALLOW_TRAINING=true`. All three providers require the account holder to be 18 or older and leave it to you to make an app used by children lawful. For the judges' demo with adult testers this is fine. Before real learners call, use a paid plan with a written data agreement that fits POPIA (South Africa) and COPPA (US).
+**Children's data.** Groq's terms say it doesn't train on prompts or answers. Some free OpenRouter models are hosted by companies that log prompts or train on them; Kopallo turns that off unless `OPENROUTER_ALLOW_TRAINING=true`. Cerebras's terms say it may not use what you send to train or fine-tune models. Groq and OpenRouter require the account holder to be 18 or older and leave it to you to make an app used by children lawful. For the judges' demo with adult testers this is fine. Before real learners call, use a paid plan with a written data agreement that fits POPIA (South Africa) and COPPA (US).
 
 ## Reading the room
 
@@ -158,7 +163,9 @@ Twilio's own speech-to-text and text-to-speech time comes on top of this, and th
 | `src/tutor/vision.ts` | Downloads and reads photos of working |
 | `src/ai/routes.ts` | Reads `AI_ROUTES`: which provider and model answers, in order |
 | `src/ai/chain.ts` | Tries each route, skips resting or capped ones, never restarts after words are spoken |
-| `src/ai/openaiCompat.ts` | Talks to Groq and OpenRouter: converts requests, streams replies and tool calls, reads JSON |
+| `src/ai/openaiCompat.ts` | Talks to Groq, Cerebras and OpenRouter: converts requests, streams replies and tool calls, reads JSON |
+| `src/tutor/toolPick.ts` | Picks the tools a turn needs from the learner's words, to keep each request small |
+| `src/features/flow.ts` | Goodbye, "give me time" with call-back, and practice questions, done by code without the AI |
 | `src/tutor/claude.ts` | Optional Bedrock route (uses the Lambda's IAM role, no keys) |
 | `src/store/` | DynamoDB call state with turn locking |
 | `src/http/` | `/voice`, `/sms`, `/connect-action`, `/callback-answer`, `/token`, `/photo`, `/reports` |

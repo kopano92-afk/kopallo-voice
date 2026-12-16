@@ -186,7 +186,8 @@ describe("hanging up after a goodbye", () => {
     const t = await callWithHistory("You factorised that well. Next, practise the difference of squares. Bye!");
     await ws(t, { type: "prompt", voicePrompt: "okay thanks, bye", last: true });
     const call = (await t.store.getCall("c1"))!;
-    expect(JSON.stringify(call.history)).toContain("the learner is saying goodbye");
+    // Since round 15 the wrap-up is a fixed line (no AI call), so it works when every AI is busy.
+    expect(JSON.stringify(call.history)).toContain("Okay, bye for now!");
     expect(t.logs.some((l) => l.event === "goodbye_heard")).toBe(true);
     const frames = spoken(t.sent);
     const end = frames.find((f) => f.type === "end");

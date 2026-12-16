@@ -6,8 +6,8 @@
  * several Groq models multiplies what the free tier gives.
  */
 
-export type Provider = "groq" | "openrouter" | "bedrock";
-export const PROVIDERS: readonly Provider[] = ["groq", "openrouter", "bedrock"];
+export type Provider = "groq" | "cerebras" | "openrouter" | "bedrock";
+export const PROVIDERS: readonly Provider[] = ["groq", "cerebras", "openrouter", "bedrock"];
 
 export interface AiRoute {
   provider: Provider;
@@ -17,6 +17,12 @@ export interface AiRoute {
 /** Groq's free models that take tools (checked 13 December 2026); qwen also reads images. */
 export const DEFAULT_GROQ_MODELS = ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"];
 export const DEFAULT_GROQ_VISION_MODEL = "qwen/qwen3.8-27b";
+/**
+ * Cerebras models that take tools (checked 16 December 2026). On the free
+ * trial qwen-3.8-27b allows 300 requests a minute and gpt-oss-120b only 5,
+ * so qwen goes first. Cerebras doesn't train on what is sent to it.
+ */
+export const DEFAULT_CEREBRAS_MODELS = ["qwen-3.8-27b", "gpt-oss-120b"];
 /** OpenRouter's free router picks a free model that supports what the request needs. */
 export const DEFAULT_OPENROUTER_MODEL = "openrouter/free";
 
@@ -48,16 +54,23 @@ export function parseRoutes(raw: string, name: string, claudeModel: string): AiR
   return out;
 }
 
-/** Routes used when AI_ROUTES isn't set: every free route that has a key, else Bedrock. */
-export function defaultRoutes(keys: { groq: boolean; openrouter: boolean }, claudeModel: string): AiRoute[] {
+export interface RouteKeys {
+  groq: boolean;
+  cerebras?: boolean;
+  openrouter: boolean;
+}
+
+/** Routes used when AI_ROUTES isn't set: every route that has a key, Groq, then Cerebras, then OpenRouter; else Bedrock. */
+export function defaultRoutes(keys: RouteKeys, claudeModel: string): AiRoute[] {
   const out: AiRoute[] = [];
   if (keys.groq) for (const model of DEFAULT_GROQ_MODELS) out.push({ provider: "groq", model });
+  if (keys.cerebras) for (const model of DEFAULT_CEREBRAS_MODELS) out.push({ provider: "cerebras", model });
   if (keys.openrouter) out.push({ provider: "openrouter", model: DEFAULT_OPENROUTER_MODEL });
   return out.length > 0 ? out : [{ provider: "bedrock", model: claudeModel }];
 }
 
 /** Routes for reading photos when AI_VISION_ROUTES isn't set. */
-export function defaultVisionRoutes(keys: { groq: boolean; openrouter: boolean }, claudeModel: string): AiRoute[] {
+export function defaultVisionRoutes(keys: RouteKeys, claudeModel: string): AiRoute[] {
   const out: AiRoute[] = [];
   if (keys.groq) out.push({ provider: "groq", model: DEFAULT_GROQ_VISION_MODEL });
   if (keys.openrouter) out.push({ provider: "openrouter", model: DEFAULT_OPENROUTER_MODEL });

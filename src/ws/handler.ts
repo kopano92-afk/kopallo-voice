@@ -4,11 +4,13 @@ import { parseIncoming } from "../twilio/messages";
 import { header, validTwilioSignature } from "../twilio/signature";
 import { GREETING_CUT, runTurn } from "../tutor/turn";
 import { callbackWelcome, photoWayFor, welcomeFor } from "../twilio/photoWay";
-import { firstQuietJob, startQuiet, watchAfterReply } from "../features/quiet";
+import { busyRetryJob, firstQuietJob, startQuiet, watchAfterReply } from "../features/quiet";
+import { BUSY_DEFAULT } from "../tutor/turn";
 import { greetingLanguageLine } from "../features/languages";
 import { handleSwitchError, listenMixedAtStart } from "../features/languageSwitch";
 import { heardTagKey } from "../features/languageFollow";
-import { GOODBYE_NOTE, hangUpAfterGoodbye, hangUpForCheckBack, isGoodbye } from "../features/goodbye";
+import { hangUpAfterGoodbye, hangUpForCheckBack } from "../features/goodbye";
+import { runFlow } from "../features/flow";
 import { learnerSpokeDuringTimer } from "../features/timer";
 import { seal, unseal } from "../crypto/seal";
 import { firstNote } from "../features/firstNote";
@@ -161,6 +163,8 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
       if (call && call.history.length === 0) {
         ctx.turn.log("first_prompt", { connectionId, chars: text.length, msFromStart: receivedAt - call.startedAt, setupWaitMs: waited, setUp: Boolean(call.callSid) });
       }
+      // Which language Twilio says it heard, and how many words, to check language following in CloudWatch.
+      ctx.turn.log("prompt_lang", { connectionId, lang: message.lang ?? null, words: text.split(/\s+/).length });
       // While listening in mixed mode, Twilio says which language it heard; the language follower reads it.
       if (message.lang && message.lang !== cfg.language) {
         await store
@@ -171,16 +175,31 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
       await learnerSpokeDuringTimer(store, connectionId, receivedAt, ctx.turn.log).catch(() => undefined);
       const turnId = ctx.newId();
       if (!(await store.enqueue(connectionId, text, turnId))) return { statusCode: 200 };
-      // A plain goodbye gets a short wrap-up, then Kopallo hangs up.
-      const goodbye = Boolean(call && call.history.length > 0 && isGoodbye(text));
-      if (goodbye && !(await store.enqueue(connectionId, GOODBYE_NOTE, turnId))) return { statusCode: 200 };
-      if (goodbye) ctx.turn.log("goodbye_heard", { connectionId });
+      // Goodbye, "give me 5 minutes" and "give me 10 questions" are handled in
+      // code first, so they work even when every AI is busy (live test 3).
+      let flow: Awaited<ReturnType<typeof runFlow>> = { kind: "none" };
+      try {
+        flow = await runFlow(ctx, connectionId, turnId, text);
+      } catch (err) {
+        ctx.turn.log("flow_failed", { connectionId, error: err instanceof Error ? err.name : "unknown" });
+      }
+      if (flow.kind !== "none") ctx.turn.log("flow_done", { connectionId, kind: flow.kind, then: flow.kind === "spoken" ? flow.then : null });
+      if (flow.kind === "stopped") return { statusCode: 200 };
+      if (flow.kind === "spoken") {
+        if (flow.then === "goodbye") await hangUpAfterGoodbye(ctx, connectionId, turnId);
+        else if (flow.then === "checkback") await hangUpForCheckBack(ctx, connectionId, turnId);
+        else await watchAfterReply(ctx, connectionId, turnId);
+        return { statusCode: 200 };
+      }
+      if (flow.kind === "note" && !(await store.enqueue(connectionId, flow.note, turnId))) return { statusCode: 200 };
       const outcome = await runTurn(ctx.turn, connectionId, turnId, receivedAt);
       ctx.turn.log("turn_done", { connectionId, outcome });
       if (outcome === "answered") {
-        if (goodbye) await hangUpAfterGoodbye(ctx, connectionId, turnId);
         // A check-back booked in this turn: Kopallo hangs up after saying when it will call back.
-        else if ((await hangUpForCheckBack(ctx, connectionId, turnId)) === "none") await watchAfterReply(ctx, connectionId, turnId);
+        if ((await hangUpForCheckBack(ctx, connectionId, turnId)) === "none") await watchAfterReply(ctx, connectionId, turnId);
+      } else if (outcome === "unavailable") {
+        // Every AI was busy: the learner heard "give me a few seconds", and their words were kept.
+        await startQuiet(ctx, busyRetryJob(connectionId, turnId, BUSY_DEFAULT));
       }
       return { statusCode: 200 };
     }

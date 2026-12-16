@@ -41,6 +41,7 @@ const GOODBYE_PHRASES = [
   /\bsala(?:ni)? kahle\b/,
   /\bhamba kahle\b/,
   /\bsharp sharp\b/,
+  /\b(?:so|si|sizo)?bonana\b/,
   // Setswana
   /\bsala sentle\b/,
   /\btsamaya sentle\b/,

@@ -53,7 +53,7 @@ function clockedChain(fetchFn: FetchFn, over: Partial<ChainDeps> = {}) {
     fetchFn,
     compat: { groq: groqProvider("gsk_" + "a".repeat(40)) },
     bedrock: null,
-    dailyCaps: { groq: 0, openrouter: 0, bedrock: 0 },
+    dailyCaps: { groq: 0, cerebras: 0, openrouter: 0, bedrock: 0 },
     firstByteMs: 2000,
     historyMessages: 12,
     rateWaitMs: 8000,
@@ -114,7 +114,10 @@ describe("Groq rate limits", () => {
     expect(naps[0]).toBeGreaterThanOrEqual(2000);
     expect(naps[0]).toBeLessThan(4000);
     expect(logs.some((l) => l.event === "ai_rate_wait")).toBe(true);
-    expect(logs).toContainEqual({ event: "ai_route_used", detail: { route: "groq:qwen/qwen3.8-27b", after: 2, waited: true } });
+    expect(logs).toContainEqual({
+      event: "ai_answer",
+      detail: expect.objectContaining({ route: "groq:qwen/qwen3.8-27b", after: 2, waited: true }),
+    });
   });
 
   it("doesn't wait longer than AI_RATE_WAIT_SECONDS allows", async () => {
@@ -167,7 +170,7 @@ describe("Groq rate limits", () => {
     expect(await runTurn(t.ctx.turn, "c1", "t1")).toBe("answered");
     const said = spoken(t.sent).map((f) => f.token).join("");
     expect(said.startsWith(HOLD_WORDS["zu-ZA"])).toBe(true);
-    expect(HOLD_DEFAULT).toBe("One moment. ");
+    expect(HOLD_DEFAULT).toBe("Give me a second. ");
   });
 });
 

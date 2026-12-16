@@ -83,7 +83,7 @@ function chainDeps(over: Partial<ChainDeps> = {}): ChainDeps & { logs: { event: 
     fetchFn: fakeFetch({}),
     compat: { groq: groqProvider(GROQ_KEY), openrouter: openRouterProvider(OR_KEY, false) },
     bedrock: null,
-    dailyCaps: { groq: 900, openrouter: 45, bedrock: 0 },
+    dailyCaps: { groq: 900, cerebras: 0, openrouter: 45, bedrock: 0 },
     firstByteMs: 2000,
     historyMessages: 24,
     rateWaitMs: 0,
@@ -326,7 +326,10 @@ describe("The AI chain", () => {
     await chain.stream(ROUTES)(params(), (d) => said.push(d), new AbortController().signal);
     expect(said.join("")).toBe("From the second model.");
     expect(seen.map((s) => s.body.model)).toEqual(["qwen/qwen3.8-27b", "openai/gpt-oss-120b"]);
-    expect(deps.logs).toContainEqual({ event: "ai_route_failed", detail: { route: "groq:qwen/qwen3.8-27b", kind: "rate", status: 429 } });
+    expect(deps.logs).toContainEqual({
+      event: "ai_route_failed",
+      detail: expect.objectContaining({ route: "groq:qwen/qwen3.8-27b", kind: "rate", status: 429 }),
+    });
     expect(await deps.store.getRecord("airest#groq:qwen/qwen3.8-27b", Math.floor(deps.now() / 1000))).toEqual({
       until: Math.floor(deps.now() / 1000) + 40,
     });
@@ -354,7 +357,10 @@ describe("The AI chain", () => {
     expect(said.join("")).toBe("OpenRouter here.");
     expect(seen.map((s) => s.url)).toEqual([GROQ_URL, GROQ_URL, OR_URL]);
     expect(deps.logs.filter((l) => l.event === "ai_route_failed").map((l) => l.detail!.kind)).toEqual(["timeout", "server"]);
-    expect(deps.logs).toContainEqual({ event: "ai_route_used", detail: { route: "openrouter:openrouter/free", after: 2 } });
+    expect(deps.logs).toContainEqual({
+      event: "ai_answer",
+      detail: expect.objectContaining({ route: "openrouter:openrouter/free", after: 2 }),
+    });
   });
 
   it("does not start over on another model once words were spoken", async () => {
@@ -375,13 +381,13 @@ describe("The AI chain", () => {
     await expect(
       new AiChain(deps).stream([{ provider: "openrouter", model: "openrouter/free" }])(params(), () => undefined, new AbortController().signal),
     ).rejects.toBeInstanceOf(AiUnavailable);
-    expect(deps.logs.at(-1)).toEqual({ event: "ai_all_failed", detail: { tried: 1 } });
+    expect(deps.logs.at(-1)).toEqual({ event: "ai_all_failed", detail: expect.objectContaining({ tried: 1 }) });
   });
 
   it("stops using a route once its daily cap is used up", async () => {
     const seen: Seen[] = [];
     const deps = chainDeps({
-      dailyCaps: { groq: 2, openrouter: 45, bedrock: 0 },
+      dailyCaps: { groq: 2, cerebras: 0, openrouter: 45, bedrock: 0 },
       fetchFn: fakeFetch({ [GROQ_URL]: [(b) => sse(textChunks(b.model, ["g"]))], [OR_URL]: [(b) => sse(textChunks(b.model, ["o"]))] }, seen),
     });
     const routes: AiRoute[] = [ROUTES[0], ROUTES[2]];

@@ -27,12 +27,15 @@ export interface Config {
   aiVisionRoutes: AiRoute[];
   /** Groq API key (free tier). Null leaves Groq out. */
   groqApiKey: string | null;
+  /** Cerebras API key (free trial or pay as you go). Null leaves Cerebras out. */
+  cerebrasApiKey: string | null;
   /** OpenRouter API key. Null leaves OpenRouter out. */
   openrouterApiKey: string | null;
   /** Lets OpenRouter send requests to model hosts that may keep or train on them. Off by default. */
   openrouterAllowTraining: boolean;
   /** Requests a day per route, so free limits fail over cleanly. 0 means no cap. */
   groqDailyCap: number;
+  cerebrasDailyCap: number;
   openrouterDailyCap: number;
   bedrockDailyCap: number;
   /** Move on to the next route when one sends nothing for this long. */
@@ -41,8 +44,18 @@ export interface Config {
   aiHistoryMessages: number;
   /** Most seconds a reply waits for a rate-limited AI to free up before saying sorry. */
   aiRateWaitSeconds: number;
-  /** Most tokens one Groq or OpenRouter reply may use. */
+  /**
+   * Most tokens one Groq, Cerebras or OpenRouter reply may use. Free limits
+   * count this against the per-minute token limit before the reply is
+   * written, so it stays small: a spoken reply is a few sentences.
+   */
   aiMaxTokens: number;
+  /**
+   * Logs the first 120 characters of what the learner said and what Kopallo
+   * replied, in each turn's summary, for debugging a live test. Off by
+   * default: learners are children, and their words stay out of logs.
+   */
+  logSpeech: boolean;
   effort: "low" | "medium" | "high";
   thinking: "adaptive" | "disabled";
   eagerToolStreaming: boolean;
@@ -302,14 +315,16 @@ export function loadConfig(): Config {
 
   const model = optional("CLAUDE_MODEL") ?? "us.anthropic.claude-haiku-5-5";
   const groqApiKey = apiKey("GROQ_API_KEY");
+  const cerebrasApiKey = apiKey("CEREBRAS_API_KEY");
   const openrouterApiKey = apiKey("OPENROUTER_API_KEY");
-  const keys = { groq: groqApiKey !== null, openrouter: openrouterApiKey !== null };
+  const keys = { groq: groqApiKey !== null, cerebras: cerebrasApiKey !== null, openrouter: openrouterApiKey !== null };
   const routesRaw = optional("AI_ROUTES");
   const visionRaw = optional("AI_VISION_ROUTES");
   const aiRoutes = routesRaw ? parseRoutes(routesRaw, "AI_ROUTES", model) : defaultRoutes(keys, model);
   const aiVisionRoutes = visionRaw ? parseRoutes(visionRaw, "AI_VISION_ROUTES", model) : defaultVisionRoutes(keys, model);
   for (const r of [...aiRoutes, ...aiVisionRoutes]) {
     if (r.provider === "groq" && !keys.groq) throw new Error(`${routeName(r)} needs GROQ_API_KEY`);
+    if (r.provider === "cerebras" && !keys.cerebras) throw new Error(`${routeName(r)} needs CEREBRAS_API_KEY`);
     if (r.provider === "openrouter" && !keys.openrouter) throw new Error(`${routeName(r)} needs OPENROUTER_API_KEY`);
   }
 
@@ -324,15 +339,18 @@ export function loadConfig(): Config {
     aiRoutes,
     aiVisionRoutes,
     groqApiKey,
+    cerebrasApiKey,
     openrouterApiKey,
     openrouterAllowTraining: (optional("OPENROUTER_ALLOW_TRAINING") ?? "false") === "true",
     groqDailyCap: int("GROQ_DAILY_CAP", 900, 0, 1_000_000),
+    cerebrasDailyCap: int("CEREBRAS_DAILY_CAP", 0, 0, 1_000_000),
     openrouterDailyCap: int("OPENROUTER_DAILY_CAP", 45, 0, 1_000_000),
     bedrockDailyCap: int("BEDROCK_DAILY_CAP", 0, 0, 1_000_000),
     aiFirstTokenMs: int("AI_FIRST_TOKEN_MS", 7000, 1000, 30000),
     aiHistoryMessages: int("AI_HISTORY_MESSAGES", 12, 4, 200),
-    aiRateWaitSeconds: int("AI_RATE_WAIT_SECONDS", 8, 0, 20),
-    aiMaxTokens: int("AI_MAX_TOKENS", 1000, 256, 4096),
+    aiRateWaitSeconds: int("AI_RATE_WAIT_SECONDS", 12, 0, 30),
+    aiMaxTokens: int("AI_MAX_TOKENS", 600, 256, 4096),
+    logSpeech: (optional("LOG_SPEECH") ?? "false") === "true",
     effort: oneOf("CLAUDE_EFFORT", ["low", "medium", "high"] as const, "low"),
     thinking: oneOf("CLAUDE_THINKING", ["adaptive", "disabled"] as const, "adaptive"),
     eagerToolStreaming: (optional("EAGER_TOOL_STREAMING") ?? "true") === "true",
