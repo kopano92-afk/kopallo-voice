@@ -12,6 +12,7 @@ import { sendSwitch } from "./languageSwitch";
 import { teachBack } from "./teachBack";
 import { bookReminder, bookTexts, cancelReminder, checkedPractice, dailyTexts, packBody, planEvents, readPackInput, reminderBody, reminderTime, todayFor } from "./studyPack";
 import { createPlanLink, deletePlan } from "./planPage";
+import { findPastPapers, paperLinkText, pastPaperWords, termOf } from "./pastPapers";
 
 export const BOOK_TOOL = "book_callback";
 export const CANCEL_TOOL = "cancel_callback";
@@ -24,6 +25,7 @@ export const REPORT_TOOL = "file_report";
 export const CHECK_REPORT_TOOL = "check_report";
 export const LANGUAGE_TOOL = "switch_language";
 export const TEACH_BACK_TOOL = "teach_back";
+export const PAST_PAPER_TOOL = "past_paper";
 
 /** Kept with a booked callback, so the callback can open where the learner left off. */
 export { topicKey } from "./callbacks";
@@ -40,7 +42,7 @@ export const FEATURE_TOOLS: Tool[] = [
   {
     name: BOOK_TOOL,
     description:
-      "Books Kopallo to phone the learner back at a day and time they chose (their time), or in a few minutes. Only after reading it back and hearing them agree.",
+      "Books a call back at a day and time they chose (their time), or in a few minutes. Only after reading it back and hearing a yes.",
     input_schema: {
       type: "object",
       properties: {
@@ -87,7 +89,7 @@ export const FEATURE_TOOLS: Tool[] = [
         topic: { type: "string", description: 'Like "solving 3x - 5 = 10".' },
         steps: {
           type: "array",
-          description: 'Their steps in order as maths, starting with the question, like "3x - 5 = 10".',
+          description: 'Their steps as maths, starting with the question.',
           items: { type: "string" },
           minItems: 2,
           maxItems: 20,
@@ -105,7 +107,7 @@ export const FEATURE_TOOLS: Tool[] = [
   {
     name: REMEMBER_TOOL,
     description:
-      "Saves one mistake to practise next call. Only after a clear yes to a study log. Write it yourself, maths only; never ask the learner for it.",
+      "Saves one mistake to practise next call. Only after a clear yes to a study log; written by you, maths only.",
     input_schema: {
       type: "object",
       properties: {
@@ -124,12 +126,12 @@ export const FEATURE_TOOLS: Tool[] = [
   {
     name: RECAP_TOOL,
     description:
-      "Texts a recap after the call, or with a test coming a study pack (plan, checked practice, reminders). Only after a clear yes. Plain words and maths.",
+      "Texts a recap after the call, or with a test coming a study pack (plan, checked practice, reminders). Only after a clear yes.",
     input_schema: {
       type: "object",
       properties: {
         mistake: { type: "string", description: "The mistake to watch, one short sentence." },
-        practice_question: { type: "string", description: 'Like "Solve 2x + 5 = 17".' },
+        practice_question: { type: "string" },
         test_date: { type: "string", description: "YYYY-MM-DD" },
         topics: { type: "array", items: { type: "string" } },
         practice: {
@@ -149,7 +151,7 @@ export const FEATURE_TOOLS: Tool[] = [
   {
     name: LOG_TOOL,
     description:
-      "Adds a line to the study log: the topic and how it went. Only after a clear yes to a study log. Write it yourself from what you covered, maths only; never ask the learner for a note.",
+      "Adds a line to the study log: the topic and how it went. Only after a clear yes; written by you, maths only.",
     input_schema: {
       type: "object",
       properties: {
@@ -178,6 +180,21 @@ export const FEATURE_TOOLS: Tool[] = [
         in_danger_now: { type: "boolean", description: "True if unsafe or hurt now, or afraid to go home or to school." },
       },
       required: ["what_happened", "where", "when", "in_danger_now"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: PAST_PAPER_TOOL,
+    description: "Real past exam questions on a topic, with markers' tips, when they want past papers.",
+    input_schema: {
+      type: "object",
+      properties: {
+        topic: { type: "string" },
+        grade: { type: "integer" },
+        term: { type: "string" },
+        text_link: { type: "boolean", description: "True, once they ask, to text the paper." },
+      },
+      required: ["topic"],
       additionalProperties: false,
     },
   },
@@ -453,6 +470,40 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
             ? `The report was read by ${cfg.reportReceiver} on ${r.seenOn}. Kopallo can't say what they did about it.`
             : "The report is filed and hasn't been read yet.",
         };
+      }
+      case PAST_PAPER_TOOL: {
+        const topic = cleanNote(field(input, "topic"), 60);
+        if (!topic) return { content: 'INVALID_INPUT: give topic as a few words, like "calculus" or "first principles".', isError: true };
+        const g = field(input, "grade");
+        const grade = typeof g === "number" && Number.isInteger(g) && g >= 1 && g <= 12 ? g : null;
+        const t = field(input, "term");
+        const term = termOf(typeof t === "string" ? t : typeof t === "number" ? String(t) : null);
+        const result = findPastPapers({ grade, topic, term: null });
+        const learner = learnerOf(state);
+        const canText = Boolean(cfg.recapFrom && learner && reachable(learner, cfg.recapCountries));
+        if (field(input, "text_link") === true) {
+          if (result.kind !== "found") return { content: pastPaperWords(result, term, false), isError: true };
+          if (!canText || !learner) return { content: "Texts aren't available on this call. Tell them kindly, and that a teacher or the school can give them the paper.", isError: true };
+          const q = result.questions[0];
+          if (!(await store.countWithin(`paperlink#${connectionId}`, 2, Math.floor(deps.now() / 1000) + 3 * 3600))) {
+            return { content: "You've already texted two links on this call. Tell them they have the links in their texts." };
+          }
+          try {
+            await deps.ports.sendSms(learner, cfg.recapFrom!, paperLinkText(q));
+          } catch {
+            deps.log("past_paper_link_failed", {});
+            return { content: "The text didn't send just now. Say sorry, and carry on with a question you read out yourself.", isError: true };
+          }
+          deps.log("past_paper_link_sent", { sitting: q.sitting, question: q.question });
+          return { content: `Texted them the official link for ${q.sitting} Paper 1. Tell them, and that question ${q.question} is the one to open.` };
+        }
+        deps.log("past_paper_found", {
+          kind: result.kind,
+          questions: result.kind === "found" ? result.questions.length : 0,
+          practice: result.kind === "found" ? result.practice.length : 0,
+          term,
+        });
+        return { content: pastPaperWords(result, term, canText) };
       }
       case TEACH_BACK_TOOL: {
         const r = await teachBack(

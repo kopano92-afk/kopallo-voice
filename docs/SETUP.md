@@ -329,7 +329,7 @@ If you only have the US number and test by having Kopallo ring your South Africa
 | `CALLBACK_TARGET_ARN` | The Function ARN from 10a |
 | `MEMORY_DAYS` | `30` (the quiz callback reads the mistakes from the study log and the booking) |
 
-Add `RECAP_FROM` = `+12723980306` too if you want recap texts, study packs and the reminder the evening before a test. Leave `MISSED_CALL_LINES` unset (it's only for a South African number).
+Add `RECAP_FROM` = `+12723980306` too if you want recap texts, study packs, the reminder the evening before a test, daily reminder texts and texted past-paper links. The plan page with the calendar file needs nothing new: it is served by the Function URL you already have, at `/p/...`. Leave `MISSED_CALL_LINES` unset (it's only for a South African number).
 
 **Texts with a South African phone.** Twilio's South Africa page says a text from a US number reaches a South African phone from a random local number instead of the US number, so you can't reply to it; text the US number itself instead. Twilio also says a US number can receive texts from outside +1 only some of the time, and South African networks usually don't send picture messages abroad, so a photo from a South African phone may never arrive. Kopallo answers texts only when callbacks are set up. Each text to South Africa costs money on your Twilio balance. Callbacks ring between 07:00 and 20:00 the learner's time; a call booked for 15 minutes or less from now ("call me in 2 minutes") is always allowed, so a late-night demo still works. To allow later bookings, set `CALLBACK_HOURS`, for example `7-21`.
 

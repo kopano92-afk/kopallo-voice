@@ -107,6 +107,9 @@ export async function firstNote(cfg: Config, store: CallStore, now: number, p: C
   } else {
     say("anonymous reports are not available on this line.");
   }
+  say(
+    "if the learner asks for past papers or exam practice, use past_paper with their topic, grade and term. It has real Grade 12 calculus questions from the November 2023 and 2024 Paper 1, with the markers' tips. Name the paper and question number aloud, never make up a past-paper question, and say honestly when there's no paper for their grade, topic or term.",
+  );
   notes.push(languageNote(cfg));
   say(helpLinesNote(p.learner));
   return notes.join("\n");

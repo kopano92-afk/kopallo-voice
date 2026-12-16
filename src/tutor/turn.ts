@@ -113,6 +113,7 @@ const WORKING_WORDS: Record<string, string> = {
   check_report: "Let me look that report up.",
   switch_language: "One moment, I'm switching language.",
   teach_back: "Let me check each step you explained.",
+  past_paper: "Let me find those past paper questions.",
 };
 
 export function workingPhrase(toolNames: string[]): string {
