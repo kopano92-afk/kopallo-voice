@@ -150,7 +150,7 @@ describe("Groq rate limits", () => {
   it("keeps the request small: system prompt and tools well under the old size", () => {
     const body = toChatRequest(groqProvider("k"), "qwen/qwen3.8-27b", params(), 12);
     // The old prompt and tools came to about 14,400 characters. Teach-back,
-    // mixed languages and the quiz callback added about 700, the study pack about 320, daily texts and the calendar link about 100 (other descriptions trimmed to fit), and past_paper about 300 (prompt lines and descriptions trimmed to fit).
+    // mixed languages and the quiz callback added about 700, the study pack about 320, daily texts and the calendar link about 100 (other descriptions trimmed to fit), past_paper about 300 (prompt lines and descriptions trimmed to fit), and practice_questions with the call-back timer about 600 (book_callback, recap, log and report descriptions and two prompt lines trimmed to fit).
     expect(JSON.stringify(body).length).toBeLessThan(13_000);
   });
 

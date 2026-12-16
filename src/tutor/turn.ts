@@ -115,6 +115,7 @@ const WORKING_WORDS: Record<string, string> = {
   teach_back: "Let me check each step you explained.",
   past_paper: "Let me find those past paper questions.",
   set_timer: "Sure. ",
+  practice_questions: "Let me write and check those questions.",
 };
 
 export function workingPhrase(toolNames: string[]): string {

@@ -2,6 +2,7 @@ import type { AppContext } from "../context";
 import { endSession } from "../twilio/messages";
 import { END_GOODBYE } from "../tutor/turn";
 import { speakingMs } from "./quiet";
+import { checkHangKey } from "./checkBack";
 
 /**
  * Hanging up when the learner says goodbye.
@@ -103,4 +104,19 @@ export async function hangUpAfterGoodbye(ctx: AppContext, connectionId: string, 
   if (!(await ctx.turn.send(connectionId, endSession(END_GOODBYE)))) return "gone";
   ctx.turn.log("call_goodbye_end", { connectionId });
   return "ended";
+}
+
+/**
+ * After a reply, hangs up if a check-back was booked in that turn ("I'll
+ * call you back in 4 minutes to mark them"). "none" when there was no
+ * check-back, so the usual quiet check runs instead. If the learner speaks
+ * before Kopallo hangs up, the call carries on, and the check-back isn't
+ * rung while they are still on it.
+ */
+export async function hangUpForCheckBack(ctx: AppContext, connectionId: string, turnId: string): Promise<GoodbyeOutcome | "none"> {
+  const rec = await ctx.store.takeRecord(checkHangKey(connectionId), Math.floor(ctx.turn.now() / 1000));
+  if (!rec) return "none";
+  const outcome = await hangUpAfterGoodbye(ctx, connectionId, turnId);
+  ctx.turn.log("check_back_hang_up", { connectionId, outcome });
+  return outcome;
 }

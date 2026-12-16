@@ -214,6 +214,7 @@ describe("tutor tools", () => {
       "read_study_log",
       "file_report",
       "set_timer",
+      "practice_questions",
       "past_paper",
       "check_report",
     ]);

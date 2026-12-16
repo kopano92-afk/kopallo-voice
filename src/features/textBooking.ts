@@ -58,6 +58,7 @@ export async function answerText(ctx: AppContext, from: string, to: string, body
   if (TWILIO_WORDS.has(word)) {
     if (OPT_OUT.has(word)) {
       await cancelCallback(deps, key, "booked");
+      await cancelCallback(deps, key, "check");
       await cancelReminder(deps, key);
     }
     return null;
@@ -79,7 +80,7 @@ export async function answerText(ctx: AppContext, from: string, to: string, body
   }
 
   if (request.action === "cancel") {
-    const had = await cancelCallback(deps, key, "booked");
+    const had = (await cancelCallback(deps, key, "booked")) || (await cancelCallback(deps, key, "check"));
     return had ? "Your Kopallo call is cancelled." : "You don't have a Kopallo call booked.";
   }
   if (request.action !== "call") return TEXT_HELP;

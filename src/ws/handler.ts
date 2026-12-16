@@ -8,7 +8,7 @@ import { firstQuietJob, startQuiet, watchAfterReply } from "../features/quiet";
 import { greetingLanguageLine } from "../features/languages";
 import { handleSwitchError, listenMixedAtStart } from "../features/languageSwitch";
 import { heardTagKey } from "../features/languageFollow";
-import { GOODBYE_NOTE, hangUpAfterGoodbye, isGoodbye } from "../features/goodbye";
+import { GOODBYE_NOTE, hangUpAfterGoodbye, hangUpForCheckBack, isGoodbye } from "../features/goodbye";
 import { learnerSpokeDuringTimer } from "../features/timer";
 import { seal, unseal } from "../crypto/seal";
 import { firstNote } from "../features/firstNote";
@@ -16,7 +16,7 @@ import { KIND_PARAM, OUTBOUND_TRY } from "../http/voice";
 import { waitingPhotoKey } from "../http/sms";
 import { isOurTwilioMediaUrl } from "../tutor/vision";
 import { callbacksOn, reachable, timeZoneFor } from "../features/reach";
-import { greetingPlan, topicKey } from "../features/callbacks";
+import { callbackPlan } from "../features/callbacks";
 import { dayKey, endOfDayPlus } from "../callerKey";
 
 /** The parts of an API Gateway WebSocket event this handler reads. */
@@ -88,7 +88,7 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
       const reconnect = message.connectionType === "reconnect";
       // The words Twilio speaks first: the TwiML for this call was built with the same function.
       // Read before firstNote, which uses up the planned topic.
-      const planned = callback ? greetingPlan(await store.getRecord(topicKey(key), Math.floor(ctx.turn.now() / 1000)), ctx.turn.now()) : false;
+      const planned = callback ? await callbackPlan(store, key, ctx.turn.now()) : false;
       const greeting = reconnect ? "" : callback ? callbackWelcome(way, planned) : welcomeFor(way, greetingLanguageLine(cfg, learner));
       try {
         const line = web ? null : ourNumber || null;
@@ -179,7 +179,8 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
       ctx.turn.log("turn_done", { connectionId, outcome });
       if (outcome === "answered") {
         if (goodbye) await hangUpAfterGoodbye(ctx, connectionId, turnId);
-        else await watchAfterReply(ctx, connectionId, turnId);
+        // A check-back booked in this turn: Kopallo hangs up after saying when it will call back.
+        else if ((await hangUpForCheckBack(ctx, connectionId, turnId)) === "none") await watchAfterReply(ctx, connectionId, turnId);
       }
       return { statusCode: 200 };
     }

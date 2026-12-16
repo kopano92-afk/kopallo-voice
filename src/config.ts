@@ -110,6 +110,8 @@ export interface Config {
   callbackLastHour: number;
   callbackMaxDaysAhead: number;
   maxCallbacksPerCallerPerDay: number;
+  /** Hang-up-and-call-back checks ("I'll call you back in 4 minutes to mark them") per learner per day. */
+  maxCheckBacksPerCallerPerDay: number;
   maxCallbacksPerDay: number;
   /** IAM role EventBridge Scheduler uses to start this function. */
   schedulerRoleArn: string | null;
@@ -364,6 +366,7 @@ export function loadConfig(): Config {
     callbackLastHour,
     callbackMaxDaysAhead: int("CALLBACK_MAX_DAYS_AHEAD", 14, 1, 60),
     maxCallbacksPerCallerPerDay: int("MAX_CALLBACKS_PER_CALLER_PER_DAY", 3, 1, 50),
+    maxCheckBacksPerCallerPerDay: int("MAX_CHECK_BACKS_PER_CALLER_PER_DAY", 6, 1, 50),
     maxCallbacksPerDay: int("MAX_CALLBACKS_PER_DAY", 50, 1, 5000),
     schedulerRoleArn,
     callbackTargetArn,

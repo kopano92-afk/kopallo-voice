@@ -30,7 +30,8 @@ You call Kopallo and read your working out loud, line by line ("two x plus three
 - **Checks every step with exact maths**, not the AI's opinion. The AI calls a step checker (mathjs) and explains its result, then gives a hint to the first wrong step, not the answer.
 - **Lets you cut in at any time.** It stops talking instantly, keeps track of exactly what you heard, and answers what you said.
 - **Follows your language.** Start talking in isiZulu or Afrikaans and it answers in that language, because it listens for all three from your first word. Or just say "switch to isiZulu", then "now Afrikaans", then "back to English". For languages it can't speak on the line yet (like Setswana and isiXhosa), it says so honestly and never offers them.
-- **Gives you thinking time.** "Give me 2 minutes to try it" and it goes quiet, then checks back when time's up.
+- **Gives you thinking time, then calls you back.** "Give me 5 minutes to try these" and it offers to hang up so you're not paying for a silent line, then rings when time's up and marks each answer with the maths checker. For a short wait it just goes quiet on the call.
+- **Sets you practice.** "Give me 10 questions on solving for x" and it writes them, checks every answer with the maths checker first, then texts you a numbered list (one or two it just reads out). Answers come when you ask, or on the call-back.
 - **Says goodbye like a tutor.** Say bye and it names one thing you did well and what to practise next, then hangs up. Leave the phone on the desk and it checks in once, then hangs up.
 - **Reads photos of your working.** From a US phone, text a photo to the number; anywhere, add it on the website. It talks you through it on the same call. On other phones it asks you to read your working aloud instead.
 - **Does work you can hear**, like a receptionist: "I'm writing that in your study log now", "Done, I'll call you at four".

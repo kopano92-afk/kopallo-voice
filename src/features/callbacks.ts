@@ -32,8 +32,12 @@ export interface CallbackDeps {
   startJob?(job: Job): Promise<void>;
 }
 
-/** "missed": rung back a few minutes after a missed call. "booked": a day and time the learner chose. */
-export type CallbackKind = "missed" | "booked";
+/**
+ * "missed": rung back a few minutes after a missed call. "booked": a day and
+ * time the learner chose. "check": Kopallo hung up to give them time to work
+ * and rings back in a few minutes to mark their answers.
+ */
+export type CallbackKind = "missed" | "booked" | "check";
 
 export type BookFailure = "off" | "unreachable" | "bad-time" | "too-soon" | "outside-hours" | "too-far" | "limit" | "failed";
 export type BookResult = { ok: true; dueAt: number; zone: string; existing: boolean } | { ok: false; reason: BookFailure };
@@ -88,7 +92,12 @@ export async function bookCallback(
 
   const day = dayKey(now);
   const expires = endOfDayPlus(now);
-  if (!(await store.countWithin(`callbacks#${req.callerKey}#${day}`, cfg.maxCallbacksPerCallerPerDay, expires))) {
+  // Check-backs are short and come in a row during practice, so they have their own daily count.
+  const perCaller =
+    req.kind === "check"
+      ? store.countWithin(`checkbacks#${req.callerKey}#${day}`, cfg.maxCheckBacksPerCallerPerDay, expires)
+      : store.countWithin(`callbacks#${req.callerKey}#${day}`, cfg.maxCallbacksPerCallerPerDay, expires);
+  if (!(await perCaller)) {
     return { ok: false, reason: "limit" };
   }
   if (!(await store.countWithin(`callbacks#${day}`, cfg.maxCallbacksPerDay, expires))) {
@@ -139,10 +148,28 @@ export function greetingPlan(data: Record<string, unknown> | null, now: number):
   return kind === "quiz" ? "quiz" : kind !== null;
 }
 
+/** What a check-back is for: the practice set or the problem they were working on. */
+export const checkKey = (callerKey: string) => `cbcheck#${callerKey}`;
+
+/** A stored check-back, if it belongs to a call due about now (from 2 minutes before to 15 after). */
+export function plannedCheck(data: Record<string, unknown> | null, now: number): { about: string | null; setId: string | null } | null {
+  if (!data || typeof data.dueAt !== "number") return null;
+  if (now < data.dueAt - 2 * 60_000 || now > data.dueAt + 15 * 60_000) return null;
+  return { about: typeof data.about === "string" ? data.about : null, setId: typeof data.setId === "string" ? data.setId : null };
+}
+
+/** The greeting's `planned` value for a callback: a check-back comes first, then a booked topic. */
+export async function callbackPlan(store: CallStore, callerKey: string, now: number): Promise<boolean | "quiz" | "check"> {
+  const nowSec = Math.floor(now / 1000);
+  if (plannedCheck(await store.getRecord(checkKey(callerKey), nowSec), now)) return "check";
+  return greetingPlan(await store.getRecord(topicKey(callerKey), nowSec), now);
+}
+
 /** Cancels the learner's waiting callback of this kind. False when there was none. */
 export async function cancelCallback(deps: CallbackDeps, callerKey: string, kind: CallbackKind): Promise<boolean> {
   // A booked call's study-buddy topic goes with it (also when the learner texts CANCEL or STOP).
   if (kind === "booked") await deps.store.deleteRecord(topicKey(callerKey));
+  if (kind === "check") await deps.store.deleteRecord(checkKey(callerKey));
   const next = await deps.store.takeRecord(nextKey(kind, callerKey), sec(deps.now()));
   if (!next || typeof next.id !== "string") return false;
   await deps.store.deleteRecord(recordKey(next.id));
@@ -165,14 +192,14 @@ export async function bookedAt(deps: Pick<CallbackDeps, "store" | "now">, caller
  * Runs when EventBridge Scheduler fires: takes the booking (so it can only
  * ever ring once) and rings the learner from the line they used.
  */
-export async function runCallback(deps: CallbackDeps, id: string): Promise<"called" | "gone" | "unreachable" | "failed"> {
+export async function runCallback(deps: CallbackDeps, id: string): Promise<"called" | "gone" | "busy" | "unreachable" | "failed"> {
   const { cfg, store } = deps;
   const rec = await store.takeRecord(recordKey(id), sec(deps.now()));
   if (!rec) {
     deps.log("callback_gone", { id });
     return "gone";
   }
-  const kind = rec.kind === "booked" ? "booked" : "missed";
+  const kind: CallbackKind = rec.kind === "booked" ? "booked" : rec.kind === "check" ? "check" : "missed";
   if (typeof rec.callerKey === "string") {
     const next = await store.getRecord(nextKey(kind, rec.callerKey), sec(deps.now()));
     if (next?.id === id) await store.deleteRecord(nextKey(kind, rec.callerKey));
@@ -182,6 +209,11 @@ export async function runCallback(deps: CallbackDeps, id: string): Promise<"call
   if (!callbacksOn(cfg) || !learner || !reachable(learner, cfg.callbackCountries) || !cfg.callbackLines.includes(line)) {
     deps.log("callback_unreachable", { id });
     return "unreachable";
+  }
+  // A check-back to a learner who is on a call with Kopallo right now (they kept talking) isn't needed.
+  if (kind === "check" && typeof rec.callerKey === "string" && (await store.findConnectionForCaller(rec.callerKey))) {
+    deps.log("callback_busy", { id, kind });
+    return "busy";
   }
   try {
     const callSid = await deps.ports.placeCall(learner, line);

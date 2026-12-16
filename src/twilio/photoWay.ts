@@ -43,9 +43,16 @@ const CALLBACK_START = "Hi, it's Kopallo, calling you back as you asked!";
  * fractions"), so the greeting picks that up, and "quiz" when they booked a
  * quiz on what they got wrong, like the evening before a test.
  */
-export function callbackWelcome(way: PhotoWay, planned: boolean | "quiz"): string {
-  const photo = way === "text" ? GREETING_PHOTO.text : "";
-  const end = planned === "quiz" ? " Ready for a quick quiz on what tripped you up?" : planned ? " Ready to pick up where we left off?" : GREETING_END;
+export function callbackWelcome(way: PhotoWay, planned: boolean | "quiz" | "check"): string {
+  const photo = way === "text" && planned !== "check" ? GREETING_PHOTO.text : "";
+  const end =
+    planned === "check"
+      ? " Time's up! Ready to go through your answers?"
+      : planned === "quiz"
+        ? " Ready for a quick quiz on what tripped you up?"
+        : planned
+          ? " Ready to pick up where we left off?"
+          : GREETING_END;
   return CALLBACK_START + photo + end;
 }
 

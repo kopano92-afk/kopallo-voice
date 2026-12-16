@@ -5,7 +5,7 @@ import { bookCallback, cancelCallback, topicKey, type BookFailure, type Callback
 import { daysBetween, localToMs, sayWhen } from "./localTime";
 import { MAX_LOG_PART, addLogEntry, addNote, cleanNote, fitNote, forgetNotes, getMemory, logWords } from "./memory";
 import { MAX_WHAT, MAX_WHERE_WHEN, fileReport, reportStatus, spokenReference } from "./reports";
-import { lineFor, reachable, timeZoneFor } from "./reach";
+import { callbacksOn, lineFor, reachable, timeZoneFor } from "./reach";
 import { zoneLabel } from "./words";
 import { LANGUAGE_TIPS, choices, findLanguage, languageName } from "./languages";
 import { sendSwitch } from "./languageSwitch";
@@ -14,6 +14,25 @@ import { bookReminder, bookTexts, cancelReminder, checkedPractice, dailyTexts, p
 import { createPlanLink, deletePlan } from "./planPage";
 import { findPastPapers, paperLinkText, pastPaperWords, termOf } from "./pastPapers";
 import { MAX_TIMER_SECONDS, MIN_TIMER_SECONDS, sayLength, setTimer } from "./timer";
+import { MAX_CHECK_BACK_MINUTES, MIN_CHECK_BACK_MINUTES, bookCheckBack } from "./checkBack";
+import {
+  FRESH_SET_MS,
+  READ_ALOUD_MAX,
+  answersText,
+  checkSet,
+  countPracticeText,
+  lastDigits,
+  markingList,
+  minutesFor,
+  optedOut,
+  practiceKey,
+  questionList,
+  questionsText,
+  readSet,
+  readSetInput,
+  saveSet,
+  type PracticeSet,
+} from "./practice";
 
 export const BOOK_TOOL = "book_callback";
 export const CANCEL_TOOL = "cancel_callback";
@@ -28,6 +47,7 @@ export const LANGUAGE_TOOL = "switch_language";
 export const TEACH_BACK_TOOL = "teach_back";
 export const PAST_PAPER_TOOL = "past_paper";
 export const TIMER_TOOL = "set_timer";
+export const PRACTICE_TOOL = "practice_questions";
 
 /** Kept with a booked callback, so the callback can open where the learner left off. */
 export { topicKey } from "./callbacks";
@@ -44,17 +64,14 @@ export const FEATURE_TOOLS: Tool[] = [
   {
     name: BOOK_TOOL,
     description:
-      "Books a call back at a day and time they chose (their time), or in a few minutes. Only after reading it back and hearing a yes.",
+      "Books a call back at a time they chose (their time), or in a few minutes. Only after reading it back and a yes.",
     input_schema: {
       type: "object",
       properties: {
-        date: { type: "string", description: "YYYY-MM-DD, from today's date in the Kopallo notes." },
-        time: { type: "string", description: "HH:MM, 24-hour, like 16:30." },
-        in_minutes: { type: "integer", minimum: 1, maximum: 120, description: "For a call soon." },
-        pick_up: {
-          type: "string",
-          description: 'What to carry on with, like "finish factorising question 4".',
-        },
+        date: { type: "string", description: "YYYY-MM-DD" },
+        time: { type: "string", description: "HH:MM, 24-hour" },
+        in_minutes: { type: "integer", minimum: 1, maximum: 120 },
+        pick_up: { type: "string", description: "What to carry on with" },
         quiz: { type: "boolean", description: "True to quiz them on the mistakes in pick_up." },
       },
       required: [],
@@ -108,7 +125,7 @@ export const FEATURE_TOOLS: Tool[] = [
       type: "object",
       properties: {
         mistake: { type: "string", description: 'A few words, like "forgot to change the sign".' },
-        practise: { type: "string", description: 'Like "solve 3x - 5 = 10".' },
+        practise: { type: "string" },
       },
       required: ["mistake", "practise"],
       additionalProperties: false,
@@ -126,14 +143,14 @@ export const FEATURE_TOOLS: Tool[] = [
     input_schema: {
       type: "object",
       properties: {
-        mistake: { type: "string", description: "The mistake to watch, one short sentence." },
+        mistake: { type: "string", description: "One short sentence" },
         practice_question: { type: "string" },
         test_date: { type: "string", description: "YYYY-MM-DD" },
         topics: { type: "array", items: { type: "string" } },
         practice: {
           type: "array",
           items: { type: "object", properties: { question: { type: "string" }, answer: { type: "string" } } },
-          description: 'Up to 4, like {"question":"Factorise x^2+7x+12","answer":"(x+3)(x+4)"}',
+          description: "Up to 4, maths only",
         },
         reminder: { type: "boolean" },
         daily_texts: { type: "boolean" },
@@ -151,8 +168,8 @@ export const FEATURE_TOOLS: Tool[] = [
     input_schema: {
       type: "object",
       properties: {
-        topic: { type: "string", description: 'Like "factorising x squared plus 5x plus 6".' },
-        result: { type: "string", description: 'Like "first tried (x+1)(x+6), then got (x+2)(x+3)".' },
+        topic: { type: "string" },
+        result: { type: "string", description: 'How it went, like "got it after a hint"' },
       },
       required: ["topic", "result"],
       additionalProperties: false,
@@ -171,8 +188,8 @@ export const FEATURE_TOOLS: Tool[] = [
       type: "object",
       properties: {
         what_happened: { type: "string", description: "A few plain sentences, no names." },
-        where: { type: "string", description: 'Like "the school toilets".' },
-        when: { type: "string", description: 'Like "every day this week".' },
+        where: { type: "string" },
+        when: { type: "string" },
         in_danger_now: { type: "boolean", description: "True if unsafe or hurt now, or afraid to go home or to school." },
       },
       required: ["what_happened", "where", "when", "in_danger_now"],
@@ -181,11 +198,34 @@ export const FEATURE_TOOLS: Tool[] = [
   },
   {
     name: TIMER_TOOL,
-    description: "Quiet time to work alone when they ask, like \"give me 2 minutes\".",
+    description: 'Time to work alone, like "give me 2 minutes". call_back true (after a yes) hangs up and rings back to mark answers.',
     input_schema: {
       type: "object",
-      properties: { seconds: { type: "integer", minimum: MIN_TIMER_SECONDS, maximum: MAX_TIMER_SECONDS } },
-      required: ["seconds"],
+      properties: {
+        seconds: { type: "integer", minimum: MIN_TIMER_SECONDS, maximum: MAX_CHECK_BACK_MINUTES * 60 },
+        call_back: { type: "boolean" },
+        about: { type: "string" },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: PRACTICE_TOOL,
+    description: "Checks your practice questions, then reads or texts them; answers true gives answers.",
+    input_schema: {
+      type: "object",
+      properties: {
+        topic: { type: "string" },
+        questions: {
+          type: "array",
+          maxItems: 10,
+          items: { type: "object", properties: { q: { type: "string" }, a: { type: "string" } } },
+        },
+        number_ok: { type: "boolean" },
+        answers: { type: "boolean" },
+      },
+      required: [],
       additionalProperties: false,
     },
   },
@@ -210,7 +250,7 @@ export const FEATURE_TOOLS: Tool[] = [
     input_schema: {
       type: "object",
       properties: {
-        reference: { type: "string", description: "Eight digits, like 48273105." },
+        reference: { type: "string", description: "Eight digits" },
       },
       required: ["reference"],
       additionalProperties: false,
@@ -278,6 +318,8 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
   const learnerOf = (state: CallState) => (state.learnerSealed ? unseal(cfg.callerHashSecret, state.learnerSealed) : null);
   const onPhone = (state: CallState) => state.line !== null && Boolean(state.callerKey);
   const zoneOf = (state: CallState) => state.zone ?? cfg.timeZones[cfg.timeZones.length - 1].zone;
+  /** Whose practice set: the learner's on a phone call, this call's on the website. */
+  const ownerOf = (state: CallState, connectionId: string) => (onPhone(state) && state.callerKey ? state.callerKey : `call#${connectionId}`);
 
   return async (connectionId, state, name, input) => {
     switch (name) {
@@ -341,6 +383,8 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
         await forgetNotes(store, state.callerKey);
         await cancelCallback(deps, state.callerKey, "booked");
         await cancelCallback(deps, state.callerKey, "missed");
+        await cancelCallback(deps, state.callerKey, "check");
+        await store.deleteRecord(practiceKey(state.callerKey));
         await cancelReminder(deps, state.callerKey);
         await deletePlan(deps, state.callerKey);
         deps.log("learner_forgotten", { connectionId });
@@ -521,13 +565,143 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
         return r;
       }
       case TIMER_TOOL: {
-        const r = await setTimer({ ...deps, maxCallSeconds: cfg.maxCallSeconds }, connectionId, field(input, "seconds"));
+        const now = deps.now();
+        const rawSeconds = field(input, "seconds");
+        const givenSeconds = typeof rawSeconds === "number" && Number.isFinite(rawSeconds) ? Math.round(rawSeconds) : null;
+        if (field(input, "call_back") === true) {
+          // Hang up and ring back: sized by the learner's ask, or by a practice set made just now.
+          const set = await readSet(store, ownerOf(state, connectionId), now);
+          const fresh = set && now - set.at <= FRESH_SET_MS ? set : null;
+          const minutes = givenSeconds !== null ? Math.ceil(givenSeconds / 60) : fresh ? minutesFor(fresh.items.length) : null;
+          if (minutes === null) {
+            return { content: `Give seconds: how long they need, from ${MIN_CHECK_BACK_MINUTES} to ${MAX_CHECK_BACK_MINUTES} minutes.`, isError: true };
+          }
+          if (minutes > MAX_CHECK_BACK_MINUTES) {
+            return { content: `Kopallo calls back within ${MAX_CHECK_BACK_MINUTES} minutes at most. Agree a shorter time, or book a callback for later.`, isError: true };
+          }
+          const about = field(input, "about") ? plainText(field(input, "about"), MAX_TOPIC) : null;
+          let why = "Kopallo can't ring this number back";
+          const learner = learnerOf(state);
+          if (minutes >= MIN_CHECK_BACK_MINUTES && learner && state.callerKey && onPhone(state)) {
+            const r = await bookCheckBack(deps, {
+              connectionId,
+              callerKey: state.callerKey,
+              learner,
+              line: lineFor(cfg, state.line),
+              minutes,
+              about: fresh ? null : about,
+              setId: fresh ? fresh.id : null,
+            });
+            if (r.ok) {
+              const what = fresh ? `their answers to the ${fresh.items.length} practice question${fresh.items.length === 1 ? "" : "s"}` : "how they got on";
+              return {
+                content: `Booked. Kopallo hangs up after your reply and calls them back in ${minutes} minute${minutes === 1 ? "" : "s"} to check ${what}. In one or two short sentences say exactly that, kindly, and wish them luck. Don't ask a question.`,
+              };
+            }
+            why = r.reason === "limit" ? "they've had the most call-backs for today" : r.reason === "outside-hours" ? "that would ring too late in the day" : why;
+          } else if (minutes < MIN_CHECK_BACK_MINUTES) {
+            why = "it's too short to hang up for";
+          }
+          // Can't ring back: keep the line open with the quiet timer instead.
+          const seconds = Math.min(MAX_TIMER_SECONDS, Math.max(MIN_TIMER_SECONDS, minutes * 60));
+          const t = await setTimer({ ...deps, maxCallSeconds: cfg.maxCallSeconds }, connectionId, seconds);
+          if (!t.ok) return { content: "Neither a call-back nor a timer works right now. Tell them to take their time and say when they're ready.", isError: true };
+          return {
+            content: `Not booked: ${why}. Instead a quiet timer of ${sayLength(t.seconds)} is running on this call. Tell them you'll stay on the line quietly for ${sayLength(t.seconds)}, then stop talking.`,
+          };
+        }
+        const r = await setTimer({ ...deps, maxCallSeconds: cfg.maxCallSeconds }, connectionId, rawSeconds);
         if (!r.ok) {
           return r.reason === "bad-length"
-            ? { content: `Give seconds from ${MIN_TIMER_SECONDS} to ${MAX_TIMER_SECONDS}.`, isError: true }
+            ? { content: `Give seconds from ${MIN_TIMER_SECONDS} to ${MAX_TIMER_SECONDS}, or call_back true for longer.`, isError: true }
             : { content: "The timer isn't working right now. Tell them to take their time and say when they're ready.", isError: true };
         }
         return { content: `Timer set for ${sayLength(r.seconds)}. Say so in a few words, then stop talking.` };
+      }
+      case PRACTICE_TOOL: {
+        const now = deps.now();
+        const owner = ownerOf(state, connectionId);
+        const learner = learnerOf(state);
+        const canText = Boolean(cfg.recapFrom && learner && onPhone(state) && reachable(learner, cfg.recapCountries));
+        const canCallBack = Boolean(learner && onPhone(state) && callbacksOn(cfg) && reachable(learner, cfg.callbackCountries) && cfg.callbackLines.includes(lineFor(cfg, state.line)));
+        const offer = (n: number) =>
+          canCallBack
+            ? ` Then offer once: "Want me to hang up and call you back in ${minutesFor(n)} minutes to mark them? It saves call time." If they agree, use set_timer with call_back true.`
+            : " Then offer to wait quietly while they work (set_timer), or mark them as they go.";
+        const sendText = async (set: PracticeSet, body: string): Promise<"sent" | "limit" | "stopped" | "failed"> => {
+          if (!(await countPracticeText(store, connectionId, owner, now))) return "limit";
+          try {
+            await deps.ports.sendSms(learner as string, cfg.recapFrom as string, body);
+            return "sent";
+          } catch (err) {
+            deps.log("practice_text_failed", { error: err instanceof Error ? err.message.slice(0, 160) : "unknown" });
+            return optedOut(err) ? "stopped" : "failed";
+          }
+        };
+        const notSent: Record<string, string> = {
+          limit: "Kopallo has texted the most practice for now",
+          stopped: "they've replied STOP to Kopallo texts, so nothing can be texted",
+          failed: "the text didn't send just now",
+        };
+
+        if (field(input, "answers") === true) {
+          const set = await readSet(store, owner, now);
+          if (!set) return { content: "There's no practice set to give answers for. Make one first.", isError: true };
+          if (set.texted && canText) {
+            const sent = await sendText(set, answersText(set));
+            deps.log("practice_answers", { texted: sent === "sent" });
+            if (sent === "sent") return { content: "Texted the answers. Tell them, and suggest they check each one against their working." };
+            return { content: `Not texted: ${notSent[sent]}. Read the answers instead, one at a time: ${set.items.map((i, n) => `${n + 1}) ${i.answer}`).join(" ")}` };
+          }
+          deps.log("practice_answers", { texted: false });
+          return { content: `The answers, to read one at a time, saying the maths in words: ${set.items.map((i, n) => `${n + 1}) ${i.answer}`).join(" ")}` };
+        }
+
+        // A set already made, waiting for the learner's yes to the number.
+        let set: PracticeSet | null = null;
+        let droppedWords = "";
+        if (field(input, "questions") === undefined) {
+          set = await readSet(store, owner, now);
+          if (!set || set.texted || field(input, "number_ok") !== true) {
+            return { content: 'INVALID_INPUT: give topic and questions, up to 10, each {"q": question, "a": its answer}.', isError: true };
+          }
+        } else {
+          const parsed = readSetInput(input as Record<string, unknown>);
+          if (typeof parsed === "string") return { content: `INVALID_INPUT: ${parsed}.`, isError: true };
+          const { kept, dropped } = checkSet(parsed.items);
+          if (kept.length === 0) {
+            return {
+              content: "INVALID_INPUT: none of the answers checked out with the maths checker. Write each question as maths, like Solve 2x + 5 = 17 with answer x = 6, fix the answers, and try again.",
+              isError: true,
+            };
+          }
+          set = { id: deps.newId(), topic: parsed.topic, items: kept, at: now, texted: false };
+          await saveSet(store, owner, set);
+          deps.log("practice_set_made", { questions: kept.length, dropped });
+          if (dropped > 0) droppedWords = ` ${dropped} question${dropped === 1 ? "" : "s"} didn't check out with the maths checker, so ${dropped === 1 ? "it was" : "they were"} left off.`;
+        }
+        const n = set.items.length;
+        const marking = ` For marking only, never say an answer before they try: ${markingList(set)}. Check their answers with check_working.`;
+        const readAloud = (why: string) =>
+          `${why}Read them aloud one at a time, slowly, saying the maths in words, and wait for each answer: ${questionList(set as PracticeSet)}.${marking}${offer(n)}`;
+
+        if (n <= READ_ALOUD_MAX || !canText) {
+          const why = n > READ_ALOUD_MAX ? "Texting isn't available on this call, so " : "";
+          return { content: `Made ${n} checked question${n === 1 ? "" : "s"}.${droppedWords} ${readAloud(why)}` };
+        }
+        if (field(input, "number_ok") !== true) {
+          const digits = lastDigits(learner as string).split("").join(" ");
+          return {
+            content: `Made ${n} checked questions.${droppedWords} Before texting, ask: "Shall I text them to this phone, the number ending in ${digits}?" After a yes, call practice_questions with only number_ok true. If they'd rather hear them, read them one at a time instead.${marking}`,
+          };
+        }
+        const sent = await sendText(set, questionsText(set));
+        if (sent !== "sent") return { content: `Not texted: ${notSent[sent]}. ${readAloud("")}` };
+        await saveSet(store, owner, { ...set, texted: true });
+        deps.log("practice_texted", { questions: n });
+        return {
+          content: `Texted ${n} questions, without the answers. Tell them, and that the text may come from a different number than the one they called. Don't read the answers.${marking}${offer(n)}`,
+        };
       }
       case LANGUAGE_TOOL: {
         if (!deps.send || !choices(cfg).length) {

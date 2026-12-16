@@ -299,7 +299,7 @@ This stops anyone using Kopallo to ring expensive numbers abroad. The code alrea
 
 #### 10d. Texts to US phones need registration
 
-US carriers block texts from an unregistered US number to US phones. To send the booking replies and recaps to US phones, register the US number for A2P 10DLC (Twilio Console → **Messaging** → **Regulatory compliance**; the Sole Proprietor option fits one person) or use a verified toll-free number. Both cost money and take days to approve, so they're your call. Without it, a learner who texts "call me in 10 minutes" still gets the call; only the text reply and recap texts to US phones don't arrive. Texts to South African phones don't need it.
+US carriers block texts from an unregistered US number to US phones. To send the booking replies and recaps to US phones, register the US number for A2P 10DLC (Twilio Console → **Messaging** → **Regulatory compliance**; the Sole Proprietor option fits one person) or use a verified toll-free number. Both cost money and take days to approve, so they're your call. Without it, a learner who texts "call me in 10 minutes" still gets the call; only the text reply, recap texts and practice-question texts to US phones don't arrive. Texts to South African phones don't need it.
 
 #### 10e. Settings on the Lambda
 
@@ -312,7 +312,8 @@ Lambda → **Configuration** → **Environment variables** → **Edit** → add:
 | `SCHEDULER_ROLE_ARN` | The `kopallo-scheduler` role ARN from 10a |
 | `CALLBACK_TARGET_ARN` | The Function ARN from 10a |
 | `MEMORY_DAYS` | `30` (or `0` to turn memory off) |
-| `RECAP_FROM` | The US number (leave unset to turn recap texts off) |
+| `RECAP_FROM` | The US number (leave unset to turn recap and practice texts off) |
+| `MAX_CHECK_BACKS_PER_CALLER_PER_DAY` | Optional, default `6`: how many "hang up and call back when time's up" calls one learner can get a day (1 to 50) |
 
 The other callback settings, with their defaults, are in `.env.example`.
 
@@ -446,6 +447,10 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | `language_request_unavailable` | A learner asked for a language the line can't speak (Setswana while it's off, or isiXhosa). Kopallo said so and offered the others. |
 | `goodbye_heard`, then `call_goodbye_end` | The learner said goodbye; Kopallo wrapped up and hung up. `goodbye_cancelled` means they spoke again first, so it stayed on. |
 | `timer_set`, `timer_up`, `timer_cancelled`, `timer_failed` | The thinking timer. `timer_failed` means the Lambda couldn't start its background run: check the same `lambda:InvokeFunction` permission as `quiet_job_failed`. |
+| `check_back_booked`, then `check_back_hang_up` | The learner agreed to a hang-up-and-call-back timer; Kopallo hung up and booked the call-back. `callback_placed` follows when time is up. |
+| `callback_busy` | A check-back call came due while the learner was still on a call, so Kopallo didn't ring. |
+| `practice_set_made`, `practice_texted`, `practice_answers` | A practice set was written and checked, texted, and its answers given. |
+| `practice_text_failed` | The practice text didn't send (a `21610` in the `error` text means the learner replied STOP). Kopallo read the questions aloud instead. |
 | `call_quiet_end`, and calls end after a quiet spell | Nobody spoke after a check-in. Raise `QUIET_SECONDS`, or set it to `0` to turn this off. |
 | `quiet_job_failed` | The Lambda couldn't start its own background run: check the `lambda:InvokeFunction` permission from step 5. The call still works, without the quiet check. |
 | Calls cut out with Lambda `TooManyRequestsException` (throttling) | The account's Lambda concurrency limit is low (see step 7). Ask for more, or set `QUIET_SECONDS` to `0`. |

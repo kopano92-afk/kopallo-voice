@@ -68,6 +68,7 @@ export function testConfig(over: Partial<Config> = {}): Config {
     callbackLastHour: 20,
     callbackMaxDaysAhead: 14,
     maxCallbacksPerCallerPerDay: 3,
+    maxCheckBacksPerCallerPerDay: 6,
     maxCallbacksPerDay: 50,
     schedulerRoleArn: null,
     callbackTargetArn: null,
