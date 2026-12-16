@@ -83,12 +83,13 @@ describe("languages", () => {
   });
 
   it("names the voice and speech model in full for an extra language, and only the codes to go back", () => {
+    // isiZulu listens in "multi": the code Twilio accepted on the live call (it refused "zu" and "zu-ZA").
     expect(JSON.parse(languageMessage(cfg, "zu-ZA")!)).toEqual({
       type: "language",
       ttsLanguage: "zu-ZA",
       ttsProvider: "ElevenLabs",
       voice: "ygiXC2Oa1BiHksD3WkJZ-v4",
-      transcriptionLanguage: "zu-ZA",
+      transcriptionLanguage: "multi",
       transcriptionProvider: "Deepgram",
       speechModel: "nova-3-general",
     });
@@ -96,7 +97,8 @@ describe("languages", () => {
     expect(JSON.parse(languageMessage(cfg, "tn-ZA")!).transcriptionLanguage).toBe("tn-ZA");
     expect(JSON.parse(languageMessage(cfg, "tn-ZA", "tn")!).transcriptionLanguage).toBe("tn");
     expect(languageMessage(cfg, "tn-ZA", "multi")).toBeNull();
-    expect(languageMessage(cfg, "zu-ZA", "zu-XX")).toBeNull();
+    expect(languageMessage(cfg, "zu-ZA", "zu-ZA")).toBeNull();
+    expect(JSON.parse(languageMessage(cfg, "af-ZA", "af-ZA")!).transcriptionLanguage).toBe("af-ZA");
     expect(JSON.parse(languageMessage(cfg, "en-US")!)).toEqual({ type: "language", ttsLanguage: "en-US", transcriptionLanguage: "en-US" });
     expect(languageMessage(cfg, "xh-ZA")).toBeNull();
     expect(languageMessage(testConfig({ extraLanguages: ["af-ZA"] }), "zu-ZA")).toBeNull();
@@ -118,9 +120,9 @@ describe("languages", () => {
     const zu = await run({ language: "zu-ZA" });
     expect(zu.isError).toBeFalsy();
     expect(zu.content).toContain("speak isiZulu");
-    expect(JSON.parse(t.sent[0].data)).toMatchObject({ type: "language", ttsLanguage: "zu-ZA", transcriptionLanguage: "zu-ZA" });
-    expect(await t.store.getRecord(languageKey("c1"), T0 / 1000)).toMatchObject({ current: "zu-ZA", previous: "en-US", heard: "zu-ZA", pending: 1 });
-    expect(t.logs.find((l) => l.event === "language_switch_sent")?.detail).toMatchObject({ to: "zu-ZA", transcription: "zu-ZA" });
+    expect(JSON.parse(t.sent[0].data)).toMatchObject({ type: "language", ttsLanguage: "zu-ZA", transcriptionLanguage: "multi" });
+    expect(await t.store.getRecord(languageKey("c1"), T0 / 1000)).toMatchObject({ current: "zu-ZA", previous: "en-US", heard: "multi", pending: 1 });
+    expect(t.logs.find((l) => l.event === "language_switch_sent")?.detail).toMatchObject({ to: "zu-ZA", transcription: "multi" });
 
     expect((await run({ language: "zu-ZA" })).content).toContain("already in isiZulu");
     expect(t.sent).toHaveLength(1);
@@ -199,7 +201,7 @@ describe("language settings", () => {
       });
       for (const k of ["EXTRA_LANGUAGES", "LANGUAGE_VOICE", "QUIET_SECONDS"]) delete process.env[k];
       const c = loadConfig();
-      expect([c.extraLanguages, c.languageVoice, c.quietSeconds]).toEqual([["af-ZA", "zu-ZA", "tn-ZA"], "ygiXC2Oa1BiHksD3WkJZ-v4", 20]);
+      expect([c.extraLanguages, c.languageVoice, c.quietSeconds]).toEqual([["af-ZA", "zu-ZA"], "ygiXC2Oa1BiHksD3WkJZ-v4", 20]);
       process.env.EXTRA_LANGUAGES = "none";
       expect(loadConfig().extraLanguages).toEqual([]);
       process.env.EXTRA_LANGUAGES = "zu-ZA";

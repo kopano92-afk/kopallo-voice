@@ -67,35 +67,34 @@ const REFUSED = { type: "error", description: "Invalid message received, code: 6
 describe("language switch codes Twilio accepts (live call fix)", () => {
   it("sends region codes first, with one fallback each", () => {
     const cfg = testConfig();
-    expect(transcriptionsFor(cfg, "zu-ZA")).toEqual(["zu-ZA", "multi"]);
-    expect(transcriptionsFor(cfg, "af-ZA")).toEqual(["af-ZA", "multi"]);
+    // Twilio refused "zu-ZA" on the live call and accepted "multi", so isiZulu goes straight to "multi".
+    expect(transcriptionsFor(cfg, "zu-ZA")).toEqual(["multi"]);
+    expect(transcriptionsFor(cfg, "af-ZA")).toEqual(["multi", "af-ZA"]);
     expect(transcriptionsFor(cfg, "tn-ZA")).toEqual(["tn-ZA", "tn"]);
-    expect(transcriptionsFor(cfg, "zu-ZA", true)).toEqual(["multi", "zu-ZA"]);
+    expect(transcriptionsFor(cfg, "zu-ZA", true)).toEqual(["multi"]);
+    // Once "multi" is refused on a call, it is never tried again.
+    expect(transcriptionsFor(cfg, "af-ZA", false, false)).toEqual(["af-ZA"]);
     // Setswana isn't in Deepgram's mixed mode, so it never listens with "multi".
     expect(transcriptionsFor(cfg, "tn-ZA", true)).toEqual(["tn-ZA", "tn"]);
     expect(transcriptionsFor(cfg, "en-US")).toEqual(["en-US"]);
   });
 
-  it("retries isiZulu with mixed listening after a refusal, and logs the code that was accepted", async () => {
+  it("switches isiZulu with mixed listening first time, and logs the code that was accepted", async () => {
     let now = T0;
     const t = makeContext({ now: () => now });
     await t.store.createCall("c1", T0);
     const state = (await t.store.getCall("c1"))!;
     await t.ctx.turn.tools!("c1", state, LANGUAGE_TOOL, { language: "zu-ZA" });
-    expect(languageFrames(t.sent)[0]).toMatchObject({ ttsLanguage: "zu-ZA", transcriptionLanguage: "zu-ZA", transcriptionProvider: "Deepgram" });
+    expect(languageFrames(t.sent)).toHaveLength(1);
+    expect(languageFrames(t.sent)[0]).toMatchObject({ ttsLanguage: "zu-ZA", transcriptionLanguage: "multi", transcriptionProvider: "Deepgram", ttsProvider: "ElevenLabs" });
 
-    now += 800;
-    await ws(t, REFUSED);
-    expect(languageFrames(t.sent)[1]).toMatchObject({ ttsLanguage: "zu-ZA", transcriptionLanguage: "multi", ttsProvider: "ElevenLabs" });
-    expect(t.logs.some((l) => l.event === "language_switch_failed")).toBe(false);
-
-    // The learner answers a few seconds later with no new error: the switch worked.
+    // The learner answers a few seconds later with no error: the switch worked.
     now += ACCEPT_AFTER_MS + 1_000;
     const follow = makeLanguageFollower({ cfg: t.ctx.cfg, store: t.store, tools: t.ctx.turn.tools!, now: () => now, log: (e, d) => t.logs.push({ event: e, detail: d }) });
     const turn = await follow("c1", state, "yebo");
-    expect(t.logs.find((l) => l.event === "language_switch_accepted")?.detail).toMatchObject({ to: "zu-ZA", transcription: "multi", attempt: 1 });
-    // "multi" hears English too, so the tutor is told the call is mixing.
-    expect(turn!.note).toContain("mixing English and isiZulu");
+    expect(t.logs.find((l) => l.event === "language_switch_accepted")?.detail).toMatchObject({ to: "zu-ZA", transcription: "multi", attempt: 0 });
+    // "multi" hears English too, but the learner asked for isiZulu alone, so the tutor answers in isiZulu.
+    expect(turn!.note).toContain("the call is in isiZulu. Reply only in isiZulu");
     expect((await readLanguage({ cfg: t.ctx.cfg, store: t.store, now: () => now }, "c1")).pending).toBe(false);
 
     // A late error after the switch settled is left alone.
@@ -116,7 +115,8 @@ describe("language switch codes Twilio accepts (live call fix)", () => {
     expect(t.logs.some((l) => l.event === "language_switch_accepted")).toBe(false);
     // So an error that comes now still gets its retry.
     await ws(t, REFUSED);
-    expect(languageFrames(t.sent)[1]).toMatchObject({ ttsLanguage: "af-ZA", transcriptionLanguage: "multi" });
+    expect(languageFrames(t.sent)[0]).toMatchObject({ ttsLanguage: "af-ZA", transcriptionLanguage: "multi" });
+    expect(languageFrames(t.sent)[1]).toMatchObject({ ttsLanguage: "af-ZA", transcriptionLanguage: "af-ZA" });
   });
 
   it("ignores errors that aren't about language, and the follower never retries a refused language", async () => {
@@ -168,15 +168,16 @@ describe("mixed languages", () => {
     expect(languageFrames(t.sent)[0]).toMatchObject({ ttsLanguage: "zu-ZA", transcriptionLanguage: "multi", transcriptionProvider: "Deepgram", speechModel: "nova-3-general" });
 
     later(ACCEPT_AFTER_MS + 1_000);
-    const english = await follow("c1", state, "so what do I do with the plus five");
+    const english = await follow("c1", state, "so what about the plus five");
     expect(english!.language).toBe("zu-ZA");
     expect(english!.note).toContain("the call is mixing English and isiZulu");
     expect(languageFrames(t.sent)).toHaveLength(1);
 
     // A clear switch to another language still switches, without mixing.
+    later(ACCEPT_AFTER_MS + 1_000);
     const af = await follow("c1", state, "Ek verstaan nou, maar wat as die getal negatief is");
     expect(af!.language).toBe("af-ZA");
-    expect(languageFrames(t.sent)[1]).toMatchObject({ ttsLanguage: "af-ZA", transcriptionLanguage: "af-ZA" });
+    expect(languageFrames(t.sent)[1]).toMatchObject({ ttsLanguage: "af-ZA", transcriptionLanguage: "multi" });
   });
 
   it("lets the learner ask for a mix, and says honestly that Setswana can't be mixed", async () => {

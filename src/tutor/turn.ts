@@ -114,6 +114,7 @@ const WORKING_WORDS: Record<string, string> = {
   switch_language: "One moment, I'm switching language.",
   teach_back: "Let me check each step you explained.",
   past_paper: "Let me find those past paper questions.",
+  set_timer: "Sure. ",
 };
 
 export function workingPhrase(toolNames: string[]): string {
@@ -125,6 +126,8 @@ export function workingPhrase(toolNames: string[]): string {
 export const END_TIME_LIMIT = "time-limit";
 export const END_HISTORY_FULL = "history-full";
 export const END_QUIET = "quiet";
+/** The handoff reason when the learner said goodbye and Kopallo hung up after its own goodbye. */
+export const END_GOODBYE = "goodbye";
 
 function quote(text: string): string {
   const t = text.replace(/\s+/g, " ").trim();

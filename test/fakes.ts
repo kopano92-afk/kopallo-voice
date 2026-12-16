@@ -48,6 +48,8 @@ export function testConfig(over: Partial<Config> = {}): Config {
     maxWebCallsPerDay: 50,
     maxPhotosPerCall: 2,
     photoTextNumbers: null,
+    photoTextFrom: ["+1"],
+    listenMixed: false,
     twilioApiKeySid: null,
     twilioApiKeySecret: null,
     twimlAppSid: null,
@@ -180,7 +182,9 @@ export function makeContext(
     now,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     log,
-    tools: makeToolRunner({ cfg, store, ports, now, newId, log, send: async (connectionId, data) => {
+    tools: makeToolRunner({ cfg, store, ports, now, newId, log, startJob: async (job) => {
+      jobs.push(job);
+    }, send: async (connectionId, data) => {
       if (!store.calls.has(connectionId)) return false;
       sent.push({ connectionId, data });
       return true;

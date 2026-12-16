@@ -1,5 +1,5 @@
 import type { AppContext } from "../context";
-import { END_HISTORY_FULL, END_QUIET, END_TIME_LIMIT } from "../tutor/turn";
+import { END_GOODBYE, END_HISTORY_FULL, END_QUIET, END_TIME_LIMIT } from "../tutor/turn";
 import { sayAndHangUp, twimlDocument } from "../twilio/twiml";
 import { forbidden, formParams, verifyTwilioWebhook, xml, type HttpEvent, type HttpResult } from "./common";
 
@@ -38,6 +38,8 @@ export async function handleConnectAction(ctx: AppContext, event: HttpEvent): Pr
   if (reason === END_TIME_LIMIT) return xml(sayAndHangUp(GOODBYE_TIME));
   if (reason === END_HISTORY_FULL) return xml(sayAndHangUp(GOODBYE_FULL));
   if (reason === END_QUIET) return xml(sayAndHangUp(GOODBYE_QUIET));
+  // The learner said goodbye and Kopallo has already said its own, in the call's language and voice.
+  if (reason === END_GOODBYE) return xml(twimlDocument("<Hangup/>"));
   if (params.SessionStatus === "failed" || params.ErrorCode) return xml(sayAndHangUp(GOODBYE_ERROR));
   return xml(twimlDocument("<Hangup/>"));
 }

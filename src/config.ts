@@ -72,6 +72,18 @@ export interface Config {
    * List only the US number when a South African number shares the Lambda.
    */
   photoTextNumbers: string[] | null;
+  /**
+   * Country codes of callers who can text a photo to the number they called.
+   * Texts from South African phones to a US number often never arrive, so
+   * only US and Canadian callers (+1) are offered texting by default.
+   */
+  photoTextFrom: string[];
+  /**
+   * Listen for mixed languages from the start of each call (Deepgram's
+   * "multi" mode), so Kopallo can hear isiZulu or Afrikaans and follow the
+   * learner. If Twilio refuses it, the call carries on listening in English.
+   */
+  listenMixed: boolean;
   /** Browser calling (Twilio Voice JS SDK). All four must be set to turn it on. */
   twilioApiKeySid: string | null;
   twilioApiKeySecret: string | null;
@@ -327,7 +339,7 @@ export function loadConfig(): Config {
     voice: optional("TTS_VOICE"),
     transcriptionProvider: optional("TRANSCRIPTION_PROVIDER"),
     speechModel: optional("SPEECH_MODEL"),
-    extraLanguages: languageList("EXTRA_LANGUAGES", "af-ZA,zu-ZA,tn-ZA"),
+    extraLanguages: languageList("EXTRA_LANGUAGES", "af-ZA,zu-ZA"),
     languageVoice: elevenLabsVoice("LANGUAGE_VOICE", "ygiXC2Oa1BiHksD3WkJZ-v4"),
     quietSeconds: int("QUIET_SECONDS", 20, 0, 60),
     maxCallSeconds: int("MAX_CALL_SECONDS", 900, 60, 3600),
@@ -335,6 +347,8 @@ export function loadConfig(): Config {
     maxWebCallsPerDay: int("MAX_WEB_CALLS_PER_DAY", 50, 0, 5000),
     maxPhotosPerCall: int("MAX_PHOTOS_PER_CALL", 5, 0, 50),
     photoTextNumbers: numberList("PHOTO_TEXT_NUMBERS"),
+    photoTextFrom: prefixList("PHOTO_TEXT_FROM", "+1"),
+    listenMixed: (optional("LISTEN_MIXED") ?? "true") === "true",
     twilioApiKeySid: optional("TWILIO_API_KEY_SID"),
     twilioApiKeySecret: optional("TWILIO_API_KEY_SECRET"),
     twimlAppSid: optional("TWIML_APP_SID"),

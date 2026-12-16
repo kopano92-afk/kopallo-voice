@@ -1,6 +1,7 @@
 import type { AppContext, Job, QuietReason } from "../context";
 import { endSession } from "../twilio/messages";
 import { runTurn, END_QUIET, QUIET_NOTE_HEAD } from "../tutor/turn";
+import { timerRunning } from "./timer";
 
 /**
  * What Kopallo does when the line goes quiet. ConversationRelay sends
@@ -86,7 +87,7 @@ export async function startQuiet(ctx: AppContext, job: QuietJob): Promise<void> 
 /** How often a waiting job looks at the call. */
 export const QUIET_STEP_MS = 2_000;
 
-export type QuietOutcome = "gone" | "spoke" | "checked-in" | "ended" | "off";
+export type QuietOutcome = "gone" | "spoke" | "checked-in" | "ended" | "off" | "timer";
 
 export async function runQuiet(ctx: AppContext, job: QuietJob): Promise<QuietOutcome> {
   if (ctx.cfg.quietSeconds <= 0) return "off";
@@ -104,6 +105,8 @@ export async function runQuiet(ctx: AppContext, job: QuietJob): Promise<QuietOut
   if (!call) return "gone";
   // Anything the learner said, a photo, or an interruption changes the active turn.
   if (call.activeTurn !== job.marker) return "spoke";
+  // The learner asked for quiet time: the timer checks back when it ends.
+  if (await timerRunning(ctx.store, job.connectionId, ctx.turn.now())) return "timer";
 
   if (job.round === 2) {
     await ctx.turn.send(job.connectionId, endSession(END_QUIET));
@@ -121,8 +124,8 @@ export async function runQuiet(ctx: AppContext, job: QuietJob): Promise<QuietOut
 
   const after = await ctx.store.getCall(job.connectionId);
   if (!after || after.activeTurn !== turnId) return "checked-in";
-  // A longer wait before hanging up: they may be writing.
-  const waitMs = Math.min(MAX_WAIT_MS, speakingMs(lastReplyText(after.history)) + ctx.cfg.quietSeconds * 2000);
+  // A longer wait before hanging up (they may be writing), but not so long that it seems Kopallo never hangs up.
+  const waitMs = Math.min(MAX_WAIT_MS, speakingMs(lastReplyText(after.history)) + ctx.cfg.quietSeconds * 1500);
   await startQuiet(ctx, { kind: "quiet", connectionId: job.connectionId, marker: turnId, round: 2, why: job.why, waitMs });
   return "checked-in";
 }

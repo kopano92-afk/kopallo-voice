@@ -1,6 +1,6 @@
 import type { Config } from "../config";
 import type { CallStore } from "../store/types";
-import { MULTI, findLanguage, languageMessage, transcriptionsFor } from "./languages";
+import { MULTI, findLanguage, languageMessage, listenMixedMessage, mixedListening, transcriptionsFor } from "./languages";
 
 /**
  * Switching the call's language, and what to do when Twilio refuses it.
@@ -14,6 +14,11 @@ import { MULTI, findLanguage, languageMessage, transcriptionsFor } from "./langu
  * - on a refusal, tries the next speech-to-text code for that language once
  *   (see transcriptionsFor), and only after that gives up;
  * - after giving up, never tries that language again on this call;
+ * - starts each call listening in mixed mode ("multi") when it can, and if
+ *   Twilio refuses that, quietly listens in English and never sends "multi"
+ *   again on that call;
+ * - only treats an error as a refusal while a switch is still unconfirmed,
+ *   so a stray error later can't undo a switch that already worked;
  * - logs which code was sent, which was refused and which was accepted. A
  *   switch counts as accepted when the learner's next words arrive at least
  *   ACCEPT_AFTER_MS after it with no error in between.
@@ -42,11 +47,19 @@ export interface LanguageState {
   codes: string[];
   /** Which of those codes was sent last. */
   attempt: number;
-  /** Whether the last switch listens in mixed mode. */
+  /** Whether the last switch listens in mixed mode (Twilio's "multi"). */
   mix: boolean;
+  /**
+   * Whether the learner talks a blend of English and this language, so the
+   * tutor answers the same way. Mixed listening alone doesn't mean this:
+   * isiZulu always listens in "multi", even when the learner speaks only isiZulu.
+   */
+  blend: boolean;
+  /** Whether the language before the last switch was a blend. */
+  previousBlend: boolean;
   /** Sent, and not yet known to work. */
   pending: boolean;
-  /** Languages Twilio refused on this call, so they aren't tried again. */
+  /** Languages Twilio refused on this call, so they aren't tried again ("multi" once mixed listening was refused). */
   failed: string[];
 }
 
@@ -59,7 +72,7 @@ export interface SwitchDeps {
 }
 
 export function settled(cfg: Config): LanguageState {
-  return { current: cfg.language, previous: cfg.language, previousMix: false, at: 0, heard: null, codes: [], attempt: 0, mix: false, pending: false, failed: [] };
+  return { current: cfg.language, previous: cfg.language, previousMix: false, at: 0, heard: null, codes: [], attempt: 0, mix: false, blend: false, previousBlend: false, pending: false, failed: [] };
 }
 
 export async function readLanguage(deps: Pick<SwitchDeps, "cfg" | "store" | "now">, connectionId: string): Promise<LanguageState> {
@@ -76,6 +89,8 @@ export async function readLanguage(deps: Pick<SwitchDeps, "cfg" | "store" | "now
     codes: Array.isArray(rec.codes) ? rec.codes.filter((c): c is string => typeof c === "string") : [],
     attempt: typeof rec.attempt === "number" ? rec.attempt : 0,
     mix: rec.mix === 1,
+    blend: rec.blend === 1,
+    previousBlend: rec.previousBlend === 1,
     pending: rec.pending === 1,
     failed: Array.isArray(rec.failed) ? rec.failed.filter((f): f is string => typeof f === "string") : [],
   };
@@ -93,6 +108,8 @@ export async function writeLanguage(deps: Pick<SwitchDeps, "cfg" | "store" | "no
     codes: st.codes,
     attempt: st.attempt,
     mix: st.mix ? 1 : 0,
+    blend: st.blend ? 1 : 0,
+    previousBlend: st.previousBlend ? 1 : 0,
     pending: st.pending ? 1 : 0,
     failed: st.failed,
   };
@@ -111,22 +128,33 @@ export async function sendSwitch(deps: SwitchDeps, connectionId: string, target:
   const st = await readLanguage(deps, connectionId);
   const wantMix = mix && (findLanguage(target)?.mixable ?? false);
   if (target !== cfg.language && st.failed.includes(target)) return "refused-before";
-  // Mixed listening also hears the language alone, so it never needs a switch to stop mixing.
-  if (st.current === target && (st.mix || !wantMix)) return "already";
-  const codes = transcriptionsFor(cfg, target, wantMix);
+  if (st.current === target) {
+    // Mixed listening also hears the language alone, so it never needs a switch to stop blending.
+    if (st.blend || !wantMix) return "already";
+    // Already listening for both: only the way the tutor answers changes.
+    if (st.mix) {
+      await writeLanguage(deps, connectionId, { ...st, blend: true });
+      return "already";
+    }
+  }
+  const codes = transcriptionsFor(cfg, target, wantMix, !st.failed.includes(MULTI));
   const heard = codes[0];
   const message = heard ? languageMessage(cfg, target, heard) : null;
   if (!message) return "unavailable";
+  // Back to plain English needs nothing checked; anything else waits to be confirmed.
+  const plain = target === cfg.language && heard !== MULTI;
   const next: LanguageState = {
     current: target,
     previous: st.current,
     previousMix: st.mix,
     at: deps.now(),
-    heard: target === cfg.language ? null : heard,
-    codes: target === cfg.language ? [] : [...codes],
+    heard: plain ? null : heard,
+    codes: plain ? [] : [...codes],
     attempt: 0,
     mix: heard === MULTI,
-    pending: target !== cfg.language,
+    blend: wantMix && heard === MULTI,
+    previousBlend: st.blend,
+    pending: !plain,
     failed: st.failed,
   };
   // Recorded before sending, so an error that comes straight back finds it.
@@ -139,8 +167,30 @@ export async function sendSwitch(deps: SwitchDeps, connectionId: string, target:
   return "sent";
 }
 
-/** What happened to a relay error. */
-export type ErrorOutcome = "ignored" | "retried" | "undone";
+/**
+ * Starts the call listening in mixed mode, so isiZulu or Afrikaans words come
+ * through as themselves instead of as misheard English. Returns false when
+ * it isn't on (LISTEN_MIXED=false, or no mixable language on the line).
+ */
+export async function listenMixedAtStart(deps: SwitchDeps, connectionId: string): Promise<boolean> {
+  const { cfg } = deps;
+  if (!deps.send || !mixedListening(cfg)) return false;
+  const st: LanguageState = {
+    ...settled(cfg),
+    at: deps.now(),
+    heard: MULTI,
+    codes: [MULTI],
+    mix: true,
+    pending: true,
+  };
+  await writeLanguage(deps, connectionId, st);
+  if (!(await deps.send(connectionId, listenMixedMessage()))) return false;
+  deps.log("language_listen_mixed_sent", { connectionId });
+  return true;
+}
+
+/** What happened to a relay error. "quiet": mixed listening was refused, and nothing needs saying. */
+export type ErrorOutcome = "ignored" | "retried" | "undone" | "quiet";
 
 const LANGUAGE_ERROR = /language|voice|transcription|tts|stt|provider|model/i;
 
@@ -155,14 +205,16 @@ export async function handleSwitchError(deps: SwitchDeps, connectionId: string, 
   if (!LANGUAGE_ERROR.test(description)) return "ignored";
   const st = await readLanguage(deps, connectionId);
   const now = deps.now();
-  if (!st.at || now - st.at > SWITCH_ERROR_WINDOW_MS) return "ignored";
+  if (!st.pending || !st.at || now - st.at > SWITCH_ERROR_WINDOW_MS) return "ignored";
   const fallbacks = st.codes;
   const nextAttempt = st.attempt + 1;
   const nextCode = fallbacks[nextAttempt];
-  if (deps.send && nextCode && st.current !== cfg.language) {
+  // A refused "multi" is never sent again on this call.
+  const failedNow = st.heard === MULTI && !st.failed.includes(MULTI) ? [...st.failed, MULTI] : st.failed;
+  if (deps.send && nextCode) {
     const message = languageMessage(cfg, st.current, nextCode);
     if (message) {
-      await writeLanguage(deps, connectionId, { ...st, at: now, heard: nextCode, attempt: nextAttempt, mix: nextCode === MULTI, pending: true });
+      await writeLanguage(deps, connectionId, { ...st, at: now, heard: nextCode, attempt: nextAttempt, mix: nextCode === MULTI, blend: st.blend && nextCode === MULTI, pending: true, failed: failedNow });
       if (await deps.send(connectionId, message)) {
         deps.log("language_switch_retry", { connectionId, to: st.current, refused: st.heard, transcription: nextCode, attempt: nextAttempt });
         return "retried";
@@ -170,7 +222,13 @@ export async function handleSwitchError(deps: SwitchDeps, connectionId: string, 
       return "ignored";
     }
   }
-  const failed = st.current === cfg.language || st.failed.includes(st.current) ? st.failed : [...st.failed, st.current];
+  // The call's opening switch to mixed listening: English carries on as it was, with nothing to tell the learner.
+  if (st.current === cfg.language && st.previous === cfg.language) {
+    await writeLanguage(deps, connectionId, { ...settled(cfg), failed: failedNow });
+    deps.log("language_listen_mixed_failed", { connectionId });
+    return "quiet";
+  }
+  const failed = st.current === cfg.language || failedNow.includes(st.current) ? failedNow : [...failedNow, st.current];
   await writeLanguage(deps, connectionId, {
     current: st.previous,
     previous: st.previous,
@@ -180,6 +238,8 @@ export async function handleSwitchError(deps: SwitchDeps, connectionId: string, 
     codes: [],
     attempt: 0,
     mix: st.previousMix,
+    blend: st.previousBlend,
+    previousBlend: st.previousBlend,
     pending: false,
     failed,
   });

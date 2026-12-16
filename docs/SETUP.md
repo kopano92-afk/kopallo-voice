@@ -168,7 +168,9 @@ Three more optional settings, all on by default with nothing to set:
 
 | Key | Default | What it does |
 |---|---|---|
-| `EXTRA_LANGUAGES` | `af-ZA,zu-ZA,tn-ZA` | Languages a learner can switch to mid-call. `none` keeps every call in English. |
+| `EXTRA_LANGUAGES` | `af-ZA,zu-ZA` | Languages a learner can switch to mid-call. `none` keeps every call in English. Add `tn-ZA` only once a test call shows `language_switch_accepted` for Setswana. |
+| `LISTEN_MIXED` | `true` | Starts each call listening for English, isiZulu and Afrikaans together, so Kopallo can follow a learner who just starts speaking isiZulu. `false` listens in English until a switch. |
+| `PHOTO_TEXT_FROM` | `+1` | Callers whose number starts with one of these (comma-separated) are offered texting a photo. Texts from South African phones to a US number often never arrive. |
 | `LANGUAGE_VOICE` | `ygiXC2Oa1BiHksD3WkJZ-v4` | The ElevenLabs voice for those languages. |
 | `QUIET_SECONDS` | `20` | Seconds of silence before Kopallo checks in; twice that again and it says goodbye. `0` turns it off. |
 | `AI_RATE_WAIT_SECONDS` | `8` | When every free model is at its per-minute limit, how long Kopallo waits for one to free up (saying "One moment" once) before it says sorry. `0` never waits. Up to `20`. |
@@ -440,6 +442,10 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | `/reports` fails with an `AccessDeniedException` about `dynamodb:Scan` | Add `dynamodb:Scan` to the policy (11a). |
 | `report_notify_failed` | The SES sender or receiver isn't verified, the account is still in the SES sandbox, or `ses:SendEmail` is missing (11a, 11b). The report is still saved. |
 | `language_switch_failed` after a learner asked for another language | Twilio turned the switch down, so the call stayed in English and Kopallo said so. Check the `relay_error` line just before it; set `EXTRA_LANGUAGES` to `none` to stop offering switches, or try another `LANGUAGE_VOICE`. |
+| `language_listen_mixed_failed` at the start of calls | Twilio refused `multi` listening. Calls carry on in English; set `LISTEN_MIXED` to `false` to stop trying. |
+| `language_request_unavailable` | A learner asked for a language the line can't speak (Setswana while it's off, or isiXhosa). Kopallo said so and offered the others. |
+| `goodbye_heard`, then `call_goodbye_end` | The learner said goodbye; Kopallo wrapped up and hung up. `goodbye_cancelled` means they spoke again first, so it stayed on. |
+| `timer_set`, `timer_up`, `timer_cancelled`, `timer_failed` | The thinking timer. `timer_failed` means the Lambda couldn't start its background run: check the same `lambda:InvokeFunction` permission as `quiet_job_failed`. |
 | `call_quiet_end`, and calls end after a quiet spell | Nobody spoke after a check-in. Raise `QUIET_SECONDS`, or set it to `0` to turn this off. |
 | `quiet_job_failed` | The Lambda couldn't start its own background run: check the `lambda:InvokeFunction` permission from step 5. The call still works, without the quiet check. |
 | Calls cut out with Lambda `TooManyRequestsException` (throttling) | The account's Lambda concurrency limit is low (see step 7). Ask for more, or set `QUIET_SECONDS` to `0`. |

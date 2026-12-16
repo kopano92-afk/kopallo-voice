@@ -1,3 +1,4 @@
+import { runTimer } from "./timer";
 import type { AppContext, Job } from "../context";
 import { runCheck } from "../tutor/prompt";
 import { runTurn, type TurnOutcome } from "../tutor/turn";
@@ -32,6 +33,9 @@ export function parseJob(value: unknown): Job | null {
     if (j.round !== 1 && j.round !== 2) return null;
     if (j.why !== "greeting" && j.why !== "reply" && j.why !== "interrupt") return null;
     return { kind: "quiet", connectionId: j.connectionId, marker: j.marker, waitMs: j.waitMs, round: j.round, why: j.why };
+  }
+  if (j.kind === "timer") {
+    return typeof j.id === "string" && /^[A-Za-z0-9-]{1,64}$/.test(j.id) ? { kind: "timer", connectionId: j.connectionId, id: j.id } : null;
   }
   if (j.kind === "photo" && typeof j.mediaUrl === "string" && j.mediaUrl.length < 512) {
     return { kind: "photo", connectionId: j.connectionId, mediaUrl: j.mediaUrl };
@@ -93,6 +97,10 @@ export async function runJob(ctx: AppContext, job: Job): Promise<void> {
   }
   if (job.kind === "quiet") {
     await runQuiet(ctx, job);
+    return;
+  }
+  if (job.kind === "timer") {
+    await runTimer(ctx, job);
     return;
   }
   await talkThroughPhoto(ctx, job.connectionId, () => ctx.readTwilioPhoto(job.mediaUrl));

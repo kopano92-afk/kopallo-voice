@@ -62,8 +62,11 @@ describe("two numbers on one Lambda", () => {
 
   it("offers texted photos only on the number listed in PHOTO_TEXT_NUMBERS", async () => {
     const t = makeContext({ cfg: cfg() });
-    const us = await handleVoice(t.ctx, twilioPost("/voice", { AccountSid: ACCOUNT_SID, From: "+27820000001", To: US }));
+    const us = await handleVoice(t.ctx, twilioPost("/voice", { AccountSid: ACCOUNT_SID, From: "+15550000001", To: US }));
     expect(us.body).toContain(escapeXml("text me a photo of your working"));
+    // A South African phone ringing the US number isn't offered texting: those texts often never arrive.
+    const zaOnUs = await handleVoice(t.ctx, twilioPost("/voice", { AccountSid: ACCOUNT_SID, From: "+27820000001", To: US }));
+    expect(zaOnUs.body).not.toContain("photo");
     const za = await handleVoice(t.ctx, twilioPost("/voice", { AccountSid: ACCOUNT_SID, From: "+27820000002", To: ZA }));
     expect(za.body).toContain("<ConversationRelay");
     expect(za.body).not.toContain("photo");
@@ -84,7 +87,16 @@ describe("two numbers on one Lambda", () => {
     await setup("c1", ZA, "CA1");
     await setup("c2", US, "CA2");
     expect((await t.store.getCall("c1"))!.carry.startsWith(photoNoteFor("none"))).toBe(true);
-    expect((await t.store.getCall("c2"))!.carry.startsWith(photoNoteFor("text"))).toBe(true);
+    // Both callers have South African numbers, so neither is offered texting.
+    expect((await t.store.getCall("c2"))!.carry.startsWith(photoNoteFor("none"))).toBe(true);
+    await t.store.createCall("c3", Date.now());
+    await handleWs(t.ctx, {
+      requestContext: { routeKey: "$default", connectionId: "c3" },
+      headers: {},
+      body: JSON.stringify({ type: "setup", sessionId: "VXCA3", accountSid: ACCOUNT_SID, callSid: "CA3", from: "+15550000003", to: US }),
+    } as any);
+    expect((await t.store.getCall("c3"))!.carry.startsWith(photoNoteFor("text"))).toBe(true);
+    expect(photoNoteFor("none")).toContain("Never ask them to text or send a photo");
   });
 
   it("offers no photo route when photos are turned off", async () => {

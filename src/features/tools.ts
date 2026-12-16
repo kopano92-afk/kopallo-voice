@@ -7,12 +7,13 @@ import { MAX_LOG_PART, addLogEntry, addNote, cleanNote, fitNote, forgetNotes, ge
 import { MAX_WHAT, MAX_WHERE_WHEN, fileReport, reportStatus, spokenReference } from "./reports";
 import { lineFor, reachable, timeZoneFor } from "./reach";
 import { zoneLabel } from "./words";
-import { LANGUAGE_TIPS, SWITCHABLE_LANGUAGES, choices, findLanguage, languageName } from "./languages";
+import { LANGUAGE_TIPS, choices, findLanguage, languageName } from "./languages";
 import { sendSwitch } from "./languageSwitch";
 import { teachBack } from "./teachBack";
 import { bookReminder, bookTexts, cancelReminder, checkedPractice, dailyTexts, packBody, planEvents, readPackInput, reminderBody, reminderTime, todayFor } from "./studyPack";
 import { createPlanLink, deletePlan } from "./planPage";
 import { findPastPapers, paperLinkText, pastPaperWords, termOf } from "./pastPapers";
+import { MAX_TIMER_SECONDS, MIN_TIMER_SECONDS, sayLength, setTimer } from "./timer";
 
 export const BOOK_TOOL = "book_callback";
 export const CANCEL_TOOL = "cancel_callback";
@@ -26,6 +27,7 @@ export const CHECK_REPORT_TOOL = "check_report";
 export const LANGUAGE_TOOL = "switch_language";
 export const TEACH_BACK_TOOL = "teach_back";
 export const PAST_PAPER_TOOL = "past_paper";
+export const TIMER_TOOL = "set_timer";
 
 /** Kept with a booked callback, so the callback can open where the learner left off. */
 export { topicKey } from "./callbacks";
@@ -62,18 +64,12 @@ export const FEATURE_TOOLS: Tool[] = [
   {
     name: LANGUAGE_TOOL,
     description:
-      "Switches the call's language (hearing and voice) when the learner asks. Then speak that language.",
+      "Switches language if they ask and no note says it's done.",
     input_schema: {
       type: "object",
       properties: {
-        language: {
-          type: "string",
-          description: `en-US for English, ${SWITCHABLE_LANGUAGES.map((l) => `${l.code} for ${l.name}`).join(", ")}, or "other".`,
-        },
-        mix: {
-          type: "boolean",
-          description: `True to mix English with ${SWITCHABLE_LANGUAGES.filter((l) => l.mixable).map((l) => l.name).join(" or ")}.`,
-        },
+        language: { type: "string", description: 'A code from the Kopallo notes, like zu-ZA, or "other".' },
+        mix: { type: "boolean", description: "True to mix it with English." },
       },
       required: ["language"],
       additionalProperties: false,
@@ -180,6 +176,16 @@ export const FEATURE_TOOLS: Tool[] = [
         in_danger_now: { type: "boolean", description: "True if unsafe or hurt now, or afraid to go home or to school." },
       },
       required: ["what_happened", "where", "when", "in_danger_now"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: TIMER_TOOL,
+    description: "Quiet time to work alone when they ask, like \"give me 2 minutes\".",
+    input_schema: {
+      type: "object",
+      properties: { seconds: { type: "integer", minimum: MIN_TIMER_SECONDS, maximum: MAX_TIMER_SECONDS } },
+      required: ["seconds"],
       additionalProperties: false,
     },
   },
@@ -513,6 +519,15 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
           field(input, "steps"),
         );
         return r;
+      }
+      case TIMER_TOOL: {
+        const r = await setTimer({ ...deps, maxCallSeconds: cfg.maxCallSeconds }, connectionId, field(input, "seconds"));
+        if (!r.ok) {
+          return r.reason === "bad-length"
+            ? { content: `Give seconds from ${MIN_TIMER_SECONDS} to ${MAX_TIMER_SECONDS}.`, isError: true }
+            : { content: "The timer isn't working right now. Tell them to take their time and say when they're ready.", isError: true };
+        }
+        return { content: `Timer set for ${sayLength(r.seconds)}. Say so in a few words, then stop talking.` };
       }
       case LANGUAGE_TOOL: {
         if (!deps.send || !choices(cfg).length) {

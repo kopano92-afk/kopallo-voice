@@ -239,7 +239,7 @@ describe("following the learner's language", () => {
     const af = await follow("c1", state, "Ek verstaan nou, maar wat as die getal negatief is");
     expect(af!.language).toBe("af-ZA");
     expect(af!.note).toContain("switched the call to Afrikaans");
-    expect(JSON.parse(t.sent[0].data)).toMatchObject({ type: "language", ttsLanguage: "af-ZA", transcriptionLanguage: "af-ZA" });
+    expect(JSON.parse(t.sent[0].data)).toMatchObject({ type: "language", ttsLanguage: "af-ZA", transcriptionLanguage: "multi" });
     expect((await t.store.getRecord(languageKey("c1"), Math.floor(Date.now() / 1000)))!.current).toBe("af-ZA");
 
     // Still Afrikaans: no new switch, just the reminder.
@@ -254,8 +254,12 @@ describe("following the learner's language", () => {
 
   it("switches an isiZulu call back to English for an English question, and tells Setswana apart from Sesotho", async () => {
     const { t, follow, state } = await onCall();
-    await t.ctx.turn.tools!("c1", state, LANGUAGE_TOOL, { language: "zu-ZA" });
-    const en = await follow("c1", state, "how do we get the factors");
+    await t.ctx.turn.tools!("c1", state, LANGUAGE_TOOL, { language: "zu-ZA", mix: true });
+    // isiZulu listens mixed, so a short English line keeps the conversation as it is ...
+    const short = await follow("c1", state, "how do we get the factors");
+    expect(short!.note).toContain("mixing English and isiZulu");
+    // ... and a long line with no isiZulu at all takes the call back to English.
+    const en = await follow("c1", state, "sorry can you explain how we get the factors again");
     expect(en!.note).toContain("switched the call to English");
     const tn = await follow("c1", state, "Ke a leboga, ga ke tlhaloganye gore jang");
     expect(tn!.note).toContain("Setswana");

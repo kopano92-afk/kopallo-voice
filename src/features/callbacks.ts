@@ -28,6 +28,8 @@ export interface CallbackDeps {
   log(event: string, detail?: Record<string, unknown>): void;
   /** Sends one WebSocket frame on a live call (for switching language). Resolves false when the call has gone. */
   send?(connectionId: string, data: string): Promise<boolean>;
+  /** Starts a background run of this Lambda (for the thinking timer). */
+  startJob?(job: Job): Promise<void>;
 }
 
 /** "missed": rung back a few minutes after a missed call. "booked": a day and time the learner chose. */

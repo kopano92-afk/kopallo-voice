@@ -6,7 +6,10 @@ import { GREETING_CUT, runTurn } from "../tutor/turn";
 import { callbackWelcome, photoWayFor, welcomeFor } from "../twilio/photoWay";
 import { firstQuietJob, startQuiet, watchAfterReply } from "../features/quiet";
 import { greetingLanguageLine } from "../features/languages";
-import { handleSwitchError } from "../features/languageSwitch";
+import { handleSwitchError, listenMixedAtStart } from "../features/languageSwitch";
+import { heardTagKey } from "../features/languageFollow";
+import { GOODBYE_NOTE, hangUpAfterGoodbye, isGoodbye } from "../features/goodbye";
+import { learnerSpokeDuringTimer } from "../features/timer";
 import { seal, unseal } from "../crypto/seal";
 import { firstNote } from "../features/firstNote";
 import { KIND_PARAM, OUTBOUND_TRY } from "../http/voice";
@@ -109,6 +112,12 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
         ctx.turn.log("ws_setup_failed", { connectionId, error: err instanceof Error ? err.name : "unknown" });
         return { statusCode: 200 };
       }
+      // Listen for isiZulu and Afrikaans as well as English from the first word, so Kopallo can follow the learner.
+      if (!reconnect) {
+        await listenMixedAtStart(switchDeps(ctx), connectionId).catch((err) =>
+          ctx.turn.log("language_listen_mixed_failed", { connectionId, error: err instanceof Error ? err.name : "unknown" }),
+        );
+      }
       const linkUntil = Math.floor(ctx.turn.now() / 1000) + cfg.maxCallSeconds + 600;
       await store.linkCaller(key, connectionId, linkUntil);
       ctx.turn.log("ws_setup", { connectionId, callSid: message.callSid, reconnect, outbound, callback });
@@ -152,11 +161,26 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
       if (call && call.history.length === 0) {
         ctx.turn.log("first_prompt", { connectionId, chars: text.length, msFromStart: receivedAt - call.startedAt, setupWaitMs: waited, setUp: Boolean(call.callSid) });
       }
+      // While listening in mixed mode, Twilio says which language it heard; the language follower reads it.
+      if (message.lang && message.lang !== cfg.language) {
+        await store
+          .putRecord(heardTagKey(connectionId), { lang: message.lang }, Math.floor(receivedAt / 1000) + cfg.maxCallSeconds + 600)
+          .catch(() => undefined);
+      }
+      // Words after the first few seconds of a thinking timer end it: the learner is back.
+      await learnerSpokeDuringTimer(store, connectionId, receivedAt, ctx.turn.log).catch(() => undefined);
       const turnId = ctx.newId();
       if (!(await store.enqueue(connectionId, text, turnId))) return { statusCode: 200 };
+      // A plain goodbye gets a short wrap-up, then Kopallo hangs up.
+      const goodbye = Boolean(call && call.history.length > 0 && isGoodbye(text));
+      if (goodbye && !(await store.enqueue(connectionId, GOODBYE_NOTE, turnId))) return { statusCode: 200 };
+      if (goodbye) ctx.turn.log("goodbye_heard", { connectionId });
       const outcome = await runTurn(ctx.turn, connectionId, turnId, receivedAt);
       ctx.turn.log("turn_done", { connectionId, outcome });
-      if (outcome === "answered") await watchAfterReply(ctx, connectionId, turnId);
+      if (outcome === "answered") {
+        if (goodbye) await hangUpAfterGoodbye(ctx, connectionId, turnId);
+        else await watchAfterReply(ctx, connectionId, turnId);
+      }
       return { statusCode: 200 };
     }
     case "interrupt": {
@@ -185,6 +209,10 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
   }
 }
 
+function switchDeps(ctx: AppContext) {
+  return { cfg: ctx.cfg, store: ctx.store, send: (id: string, m: string) => ctx.turn.send(id, m), now: () => ctx.turn.now(), log: (e: string, d?: Record<string, unknown>) => ctx.turn.log(e, d) };
+}
+
 /** How long a prompt waits for the setup message to finish, and how often it looks. */
 export const SETUP_WAIT_MS = 3_000;
 const SETUP_POLL_MS = 250;
@@ -196,11 +224,7 @@ const SETUP_POLL_MS = 250;
  * tutor tells the learner honestly, in that language.
  */
 async function undoFailedSwitch(ctx: AppContext, connectionId: string, description: string): Promise<void> {
-  const outcome = await handleSwitchError(
-    { cfg: ctx.cfg, store: ctx.store, send: (id, m) => ctx.turn.send(id, m), now: () => ctx.turn.now(), log: (e, d) => ctx.turn.log(e, d) },
-    connectionId,
-    description,
-  );
+  const outcome = await handleSwitchError(switchDeps(ctx), connectionId, description);
   if (outcome !== "undone") return;
   const turnId = ctx.newId();
   const note =

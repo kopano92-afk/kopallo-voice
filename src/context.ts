@@ -30,7 +30,9 @@ export type Job =
    * active turn when the wait began ("" before the learner first speaks);
    * anything the learner says changes it, and the check-in is dropped.
    */
-  | { kind: "quiet"; connectionId: string; marker: string; waitMs: number; round: 1 | 2; why: QuietReason };
+  | { kind: "quiet"; connectionId: string; marker: string; waitMs: number; round: 1 | 2; why: QuietReason }
+  /** The thinking timer the learner asked for: ends the timer `id` and has the tutor check back. */
+  | { kind: "timer"; connectionId: string; id: string };
 
 export type QuietReason = "greeting" | "reply" | "interrupt";
 
@@ -142,7 +144,17 @@ export function appContext(): AppContext {
     },
   };
   const send = makeSender(callbackEndpoint(cfg.wsUrl));
-  const tools = makeToolRunner({ cfg, store, ports, now: () => Date.now(), newId, log, send });
+  const startJob = async (job: Job): Promise<void> => {
+    if (!cfg.functionName) throw new Error("AWS_LAMBDA_FUNCTION_NAME is not set");
+    await lambda.send(
+      new InvokeCommand({
+        FunctionName: cfg.functionName,
+        InvocationType: "Event",
+        Payload: new TextEncoder().encode(JSON.stringify({ kopalloJob: job })),
+      }),
+    );
+  };
+  const tools = makeToolRunner({ cfg, store, ports, now: () => Date.now(), newId, log, send, startJob });
   cached = {
     cfg,
     store,
@@ -164,16 +176,7 @@ export function appContext(): AppContext {
       tools,
       followLanguage: makeLanguageFollower({ cfg, store, tools, now: () => Date.now(), log }),
     },
-    async startJob(job) {
-      if (!cfg.functionName) throw new Error("AWS_LAMBDA_FUNCTION_NAME is not set");
-      await lambda.send(
-        new InvokeCommand({
-          FunctionName: cfg.functionName,
-          InvocationType: "Event",
-          Payload: new TextEncoder().encode(JSON.stringify({ kopalloJob: job })),
-        }),
-      );
-    },
+    startJob,
     async readTwilioPhoto(mediaUrl) {
       const image = await fetchTwilioMedia(mediaUrl, cfg.twilioAccountSid, cfg.twilioAuthToken);
       return readPhoto(askJson, image);

@@ -213,6 +213,7 @@ describe("tutor tools", () => {
       "add_to_study_log",
       "read_study_log",
       "file_report",
+      "set_timer",
       "past_paper",
       "check_report",
     ]);

@@ -17,7 +17,7 @@ Checklist from the rules (twilio.devpost.com):
 
 ### Tagline
 
-Call a number, read out your maths homework, and a patient tutor checks every step, in English, Afrikaans, isiZulu or Setswana.
+Call a number, read out your maths homework, and a patient tutor checks every step, in English, Afrikaans or isiZulu.
 
 ### Inspiration
 
@@ -29,8 +29,10 @@ You call Kopallo and read your working out loud, line by line ("two x plus three
 
 - **Checks every step with exact maths**, not the AI's opinion. The AI calls a step checker (mathjs) and explains its result, then gives a hint to the first wrong step, not the answer.
 - **Lets you cut in at any time.** It stops talking instantly, keeps track of exactly what you heard, and answers what you said.
-- **Switches language mid-call.** Say "can we talk in isiZulu?" and its voice and listening change for the rest of the call. Afrikaans and Setswana work too. For languages no voice on Twilio speaks yet (like isiXhosa), it says so honestly instead of pretending.
-- **Reads photos of your working.** Text a photo to the number (US) or add it on the website, and it talks you through it on the same call.
+- **Follows your language.** Start talking in isiZulu or Afrikaans and it answers in that language, because it listens for all three from your first word. Or just say "switch to isiZulu", then "now Afrikaans", then "back to English". For languages it can't speak on the line yet (like Setswana and isiXhosa), it says so honestly and never offers them.
+- **Gives you thinking time.** "Give me 2 minutes to try it" and it goes quiet, then checks back when time's up.
+- **Says goodbye like a tutor.** Say bye and it names one thing you did well and what to practise next, then hangs up. Leave the phone on the desk and it checks in once, then hangs up.
+- **Reads photos of your working.** From a US phone, text a photo to the number; anywhere, add it on the website. It talks you through it on the same call. On other phones it asks you to read your working aloud instead.
 - **Does work you can hear**, like a receptionist: "I'm writing that in your study log now", "Done, I'll call you at four".
 - **Is your study buddy.** "Want me to call you at 4 to finish these?" At four it rings you, and opens with what you wanted to finish. Or "want me to call you the evening before your test?": that call quizzes you on exactly what you got wrong. Text CANCEL to stop it.
 - **Follows you when you mix languages.** Say "ngicela ungichazele how do I factorise lokhu" and it keeps listening in English and isiZulu at once, and answers the way you talk.
@@ -56,7 +58,7 @@ You call Kopallo and read your working out loud, line by line ("two x plus three
 
 - **Interruptions that keep the story straight.** When a caller cuts in, the AI's reply has to stop mid-stream, and the next reply must know exactly what the caller heard, not what the AI planned to say.
 - **Silence has no event.** ConversationRelay tells you when someone speaks, not when they don't. We built a timer that never keeps a Lambda waiting once the learner talks again.
-- **Languages, honestly.** We checked which South African languages Twilio's voices and speech-to-text really support. Afrikaans, isiZulu and Setswana work; isiXhosa and Sesotho don't have a voice yet, so Kopallo says so.
+- **Languages, honestly.** We checked which South African languages Twilio's voices and speech-to-text really support. Twilio refused the isiZulu region code on a live call and accepted Deepgram's multilingual mode, so Kopallo uses that for isiZulu and Afrikaans. Setswana isn't in that mode, so it stays off until a live call shows it works; isiXhosa and Sesotho don't have a voice yet. Kopallo says so instead of pretending.
 - **Free AI for children.** Gemini's terms don't allow services used by under-18s, so we left it out, and we turned off OpenRouter hosts that train on prompts.
 - **Hearing coughs and screams.** ConversationRelay gives us text, not sound. Real sound detection needs an always-on server, so for now Kopallo reads mood from the learner's words and never stores it.
 

@@ -2,15 +2,18 @@ import type { Config } from "../config";
 
 /**
  * How a caller can send a photo of their working on this call.
- * - "text": they rang a number that takes MMS (a US or Canadian number).
+ * - "text": a US or Canadian caller on a number that takes MMS.
  * - "web":  they called from the website button, which has a photo upload.
- * - "none": they rang a number that can't take photos, such as a South African one.
+ * - "none": anyone else. A text from a South African phone to Kopallo's US
+ *   number often never arrives (the first live test showed none in Twilio's
+ *   log), so those callers read their working aloud instead.
  */
 export type PhotoWay = "text" | "web" | "none";
 
 export function photoWayFor(cfg: Config, from: string, to: string): PhotoWay {
   if (cfg.maxPhotosPerCall === 0) return "none";
   if (from.startsWith("client:")) return "web";
+  if (!cfg.photoTextFrom.some((p) => from.startsWith(p))) return "none";
   if (cfg.photoTextNumbers === null) return "text";
   return cfg.photoTextNumbers.includes(to.trim()) ? "text" : "none";
 }
@@ -49,7 +52,7 @@ export function callbackWelcome(way: PhotoWay, planned: boolean | "quiz"): strin
 const NOTES: Record<PhotoWay, string> = {
   text: "(Kopallo note, not said by the learner: on this call the learner can text a photo of their working to the number they called.)",
   web: "(Kopallo note, not said by the learner: the learner is calling from the Kopallo website and can add a photo of their working on the page.)",
-  none: "(Kopallo note, not said by the learner: photos can't be sent on this call, so the learner reads their working aloud.)",
+  none: "(Kopallo note, not said by the learner: photos can't be sent on this call. Never ask them to text or send a photo: ask them to read their working aloud, one line at a time.)",
 };
 
 /** The note the tutor gets with the learner's first words, so it never offers a photo route that this call lacks. */
