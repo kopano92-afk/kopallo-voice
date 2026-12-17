@@ -485,7 +485,9 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | `check_back_booked`, then `check_back_hang_up` | The learner agreed to a hang-up-and-call-back timer; Kopallo hung up and booked the call-back. `callback_placed` follows when time is up. |
 | `callback_busy` | A check-back call came due while the learner was still on a call, so Kopallo didn't ring. |
 | `practice_set_made`, `practice_texted`, `practice_answers` | A practice set was written and checked, texted, and its answers given. |
-| `practice_text_failed` | The practice text didn't send (a `21610` in the `error` text means the learner replied STOP). Kopallo read the questions aloud instead. |
+| `practice_text_failed` or `sms_failed` | Twilio refused the text, so Kopallo read the questions aloud instead. The `code` says why: `21408` means the country is off in Twilio's **Messaging** → **Settings** → **Geo permissions** (10c; the Voice geo permissions are a separate page); `21610` means the learner replied STOP; `21614` means the number can't get texts; `21211` means the number isn't valid. Twilio's **Monitor** → **Logs** → **Errors** shows the same refusal. A refused text never appears in **Messaging** → **Logs**. |
+| `sms_sent`, but no text arrives | Twilio took the text (`status` `queued` or `accepted`, with its `sid`). Search Twilio's **Monitor** → **Logs** → **Messaging** for that `sid` to see whether the phone network delivered it. South African networks show texts from a US number as coming from a different local number. |
+| Kopallo says it's texting, but there's no `sms_sent` or `sms_failed` line | No text was asked of Twilio. Look for `flow_offer_heard` (how the learner's answer to "text or read?" was read) and `practice_text_skipped`. |
 | `call_quiet_end`, and calls end after a quiet spell | Nobody spoke after a check-in. Raise `QUIET_SECONDS`, or set it to `0` to turn this off. |
 | `quiet_job_failed` | The Lambda couldn't start its own background run: check the `lambda:InvokeFunction` permission from step 5. The call still works, without the quiet check. |
 | Calls cut out with Lambda `TooManyRequestsException` (throttling) | The account's Lambda concurrency limit is low (see step 7). Ask for more, or set `QUIET_SECONDS` to `0`. |
@@ -506,7 +508,9 @@ Search the log group for these words (CloudWatch → **Log groups** → `/aws/la
 | `goodbye_heard`, `call_goodbye_end` | goodbye | Kopallo heard a goodbye and hung up |
 | `flow_time_ask`, `flow_offer`, `flow_offer_answer`, `flow_check_back`, `flow_timer` | "give me time" | the offer, the yes or no, and the booked call-back or quiet timer |
 | `check_back_booked` | call-back | the check-back call was booked |
-| `flow_practice_ask`, `practice_texted` | practice questions | the questions made and whether they were texted |
+| `flow_practice_ask`, `flow_offer_heard`, `practice_texted` | practice questions | the questions made, how the learner's answer to "text or read?" was read (`yes`, `no` or `unclear`), and whether they were texted |
+| `sms_sent`, `sms_failed` | text to Twilio | every text Kopallo asks Twilio to send: `sid` and `status` when Twilio took it, or the `code` when it refused (only the country code of the number, like `+27`) |
+| `step_check` | learner line with maths | `checked` and `wrong`: how many spoken steps Kopallo's checker compared with the problem, and how many were wrong (also in `turn_summary` as `stepsChecked` and `stepsWrong`) |
 | `prompt_lang` | learner line | the language Twilio's listener reported for that line |
 
 ## Adding the physics checker
@@ -520,6 +524,6 @@ Search the log group for these words (CloudWatch → **Log groups** → `/aws/la
 - Callbacks are calls Kopallo pays for: about $0.05 a minute from the South African number to a South African cellphone, about $0.014 a minute from the US number to a US phone, plus ConversationRelay's $0.07. Answering-machine detection adds $0.0075 per callback.
 - Texts: a recap to a South African cellphone is about $0.14 per part (a recap is one or two parts). Texts to US phones are under a cent each plus carrier fees, after registration (10d).
 - AWS: Lambda, API Gateway, DynamoDB and EventBridge Scheduler are cents for a hackathon's worth of calls. The quiet check adds a short Lambda run while a call is silent; it stops as soon as the learner speaks, and fits easily in Lambda's free tier for a demo. SES report emails are $0.10 per 1,000.
-- AI: Claude Haiku 5.5 is about half a cent for a 3-minute call and 1.5 cents for a 10-minute call (README, "What Claude Haiku 5.5 costs"), so $5 is roughly 1,000 short calls; the spend limit in 6h caps it. Groq's and OpenRouter's free tiers cost nothing (an OpenRouter key with a credit limit of 0 can't spend). The optional Bedrock route is billed per use.
+- AI: Claude Haiku 5.5 came to about $0.0004 to $0.0008 a turn on the first live test (17 December 2026), about 1 cent for a 3-minute call and 2 to 3 cents for a 10-minute call (README, "What Claude Haiku 5.5 costs"), so $5 is roughly 500 short calls; the spend limit in 6h caps it. Groq's and OpenRouter's free tiers cost nothing (an OpenRouter key with a credit limit of 0 can't spend). The optional Bedrock route is billed per use.
 
 Set a billing alarm in both consoles before sharing the number.

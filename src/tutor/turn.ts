@@ -15,6 +15,7 @@ import { FEATURE_TOOLS, FEATURE_TOOL_NAMES, type ToolRunner } from "../features/
 import type { LanguageFollower } from "../features/languageFollow";
 import { cleanReply, stripSelfTalk } from "./selfTalk";
 import { lastAssistantText, pickTools } from "./toolPick";
+import { checkSpokenSteps, stepNote } from "./stepCheck";
 import { tokenUse } from "../ai/usage";
 
 /**
@@ -148,6 +149,7 @@ const WORKING_WORDS: Record<string, string> = {
 function extraToolsFor(userText: string): string[] {
   const out: string[] = [];
   if (/the learner asked for \d+ practice questions?/i.test(userText)) out.push("practice_questions");
+  if (/Kopallo asked whether to text the \d+ practice questions/i.test(userText)) out.push("practice_questions");
   if (/Kopallo can call back within|book a call for later/i.test(userText)) out.push("book_callback", "set_timer");
   return out;
 }
@@ -347,6 +349,20 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
     const note = cueNote(readCues(said, before), before);
     if (note) notes.push(note);
   }
+  // Every spoken step is checked in code against the problem, so a wrong step is never praised (live test 4).
+  let stepsChecked = 0;
+  let stepsWrong = 0;
+  try {
+    const steps = checkSpokenSteps(said, state.history);
+    if (steps) {
+      stepsChecked = steps.checked.length;
+      stepsWrong = steps.checked.filter((c) => !c.ok).length;
+      notes.push(stepNote(steps));
+      deps.log("step_check", { connectionId, checked: stepsChecked, wrong: stepsWrong });
+    }
+  } catch (err) {
+    deps.log("step_check_failed", { connectionId, error: err instanceof Error ? err.name : "unknown" });
+  }
   const cue: RequestCue | null = notes.length ? { index: state.history.length, text: notes.join("\n") } : null;
   // Only the tools this turn may need, so each request stays small (free per-minute token limits).
   const offered = pickTools(`${said} ${state.carry}`, lastAssistantText(state.history), extraToolsFor(userText));
@@ -506,6 +522,8 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
     route,
     rounds,
     toolsOffered: ["check_working", ...offered],
+    stepsChecked,
+    stepsWrong,
     toolsCalled,
     historyStored: state.history.length,
     historySent: messages.length,

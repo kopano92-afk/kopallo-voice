@@ -1,3 +1,4 @@
+import { smsFailure } from "../twilio/sms";
 import type { Tool } from "@anthropic-ai/sdk/resources/messages";
 import { unseal } from "../crypto/seal";
 import type { CallState } from "../store/types";
@@ -634,7 +635,7 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
             await deps.ports.sendSms(learner as string, cfg.recapFrom as string, body);
             return "sent";
           } catch (err) {
-            deps.log("practice_text_failed", { error: err instanceof Error ? err.message.slice(0, 160) : "unknown" });
+            deps.log("practice_text_failed", { by: "tool", ...smsFailure(err) });
             return optedOut(err) ? "stopped" : "failed";
           }
         };

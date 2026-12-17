@@ -27,6 +27,7 @@ import {
 import type { PracticeItem } from "./studyPack";
 import { callbacksOn, lineFor, reachable } from "./reach";
 import { readLanguage } from "./languageSwitch";
+import { smsFailure } from "../twilio/sms";
 
 /**
  * The parts of a call that must work even when every AI is busy.
@@ -71,6 +72,8 @@ export type FlowResult =
 export interface Offer {
   kind: "checkback" | "text";
   minutes: number;
+  /** How many unclear answers it has had. It's asked about once more, then dropped. */
+  unclear?: number;
 }
 
 export const offerKey = (connectionId: string) => `offer#${connectionId}`;
@@ -218,6 +221,31 @@ export function yesOrNo(text: string): "yes" | "no" | null {
   if (NO.test(line) || /\bread (?:them|it)\b|\bout loud\b|\baloud\b/.test(line)) return "no";
   if (YES.test(line)) return "yes";
   return null;
+}
+
+/** Only a sound, like "um" or "hmm": not an answer to anything yet. */
+export function isFiller(text: string): boolean {
+  const line = plain(text).replace(/\?/g, "").trim();
+  return line === "" || /^(?:(?:uh|um+|erm|er|oh|ah|eh|hm+|mm+|mhm|uhm|well|so|okay so|let me see|wait)\s*)+$/.test(line);
+}
+
+const TEXT_WORD = /\b(?:text|texts|texted|sms|send|sent|message|whatsapp|my phone|to my number|to this number)\b/;
+const NOT_TEXT = /\b(?:don'?t|do not|dont|no need to|not|rather not|never)\s+(?:\w+\s+){0,2}(?:text|sms|send|message)\b|\bno (?:text|sms)\b/;
+const READ_OUT = /\bread (?:them|it|those|the questions)?\s*(?:out|aloud|to me)\b|\bread them\b|\bout loud\b|\baloud\b|\bsay them\b|\btell me (?:them|the questions)\b|\bfunda\b|\bfundela\b|\blees (?:hulle|dit)\b/;
+
+/**
+ * The learner's answer to "text them or read them out?". Wider than a plain
+ * yes or no: "can you text them to my phone?", "please send them" and "SMS"
+ * mean text; "read them out" means read. Null when it isn't clear.
+ */
+export function textOrRead(text: string): "yes" | "no" | null {
+  const line = plain(text).replace(/^(?:uh|um|umm|oh|ah|eh|hmm)\s+/, "");
+  if (!line || line.split(" ").length > 20) return null;
+  if (NOT_TEXT.test(line)) return "no";
+  if (READ_OUT.test(line) && !TEXT_WORD.test(line.replace(READ_OUT, " "))) return "no";
+  if (TEXT_WORD.test(line)) return "yes";
+  if (/\bread\b/.test(line)) return "no";
+  return yesOrNo(line.replace(/\?/g, " ").trim());
 }
 
 /** Which language a goodbye phrase is in, when it says. */
@@ -375,7 +403,7 @@ async function say(ctx: AppContext, connectionId: string, turnId: string, line: 
 }
 
 async function putOffer(ctx: AppContext, connectionId: string, offer: Offer): Promise<void> {
-  await ctx.store.putRecord(offerKey(connectionId), { kind: offer.kind, minutes: offer.minutes }, Math.floor(ctx.turn.now() / 1000) + OFFER_SECONDS);
+  await ctx.store.putRecord(offerKey(connectionId), { kind: offer.kind, minutes: offer.minutes, unclear: offer.unclear ?? 0 }, Math.floor(ctx.turn.now() / 1000) + OFFER_SECONDS);
 }
 
 async function takeOffer(ctx: AppContext, connectionId: string): Promise<Offer | null> {
@@ -383,7 +411,8 @@ async function takeOffer(ctx: AppContext, connectionId: string): Promise<Offer |
   if (!rec) return null;
   const kind = rec.kind === "checkback" || rec.kind === "text" ? rec.kind : null;
   const minutes = typeof rec.minutes === "number" ? rec.minutes : 0;
-  return kind ? { kind, minutes } : null;
+  const unclear = typeof rec.unclear === "number" ? rec.unclear : 0;
+  return kind ? { kind, minutes, unclear } : null;
 }
 
 async function dropOffer(ctx: AppContext, connectionId: string): Promise<void> {
@@ -447,7 +476,15 @@ function readAloudNote(set: PracticeSet, why: string, reach: Reach): string {
 async function textSet(ctx: AppContext, connectionId: string, turnId: string, call: CallState, reach: Reach, lang: FlowLang): Promise<FlowResult> {
   const now = ctx.turn.now();
   const set = await readSet(ctx.store, reach.owner, now);
-  if (!set || !reach.canText || !reach.learner || !ctx.cfg.recapFrom) return { kind: "none" };
+  if (!set || !reach.canText || !reach.learner || !ctx.cfg.recapFrom) {
+    ctx.turn.log("practice_text_skipped", { connectionId, set: Boolean(set), canText: reach.canText });
+    return set
+      ? { kind: "note", note: readAloudNote(set, "Texting isn't available on this call, so tell them in a few words and ", reach) }
+      : { kind: "note", note: `${HEAD} the learner wants the practice questions texted, but Kopallo no longer has them. Say so kindly and offer to make new ones. Don't say anything was sent.)` };
+  }
+  if (set.texted) {
+    return { kind: "note", note: `${HEAD} Kopallo already texted these ${set.items.length} questions on this call. Tell them they're in their texts, from a number that may differ from the one they called.)` };
+  }
   let why = "";
   if (!(await countPracticeText(ctx.store, connectionId, reach.owner, now))) {
     why = "Kopallo has texted the most practice for now, so ";
@@ -466,7 +503,7 @@ async function textSet(ctx: AppContext, connectionId: string, turnId: string, ca
       if (lang !== "en") return say(ctx, connectionId, turnId, sent, "watch");
       return say(ctx, connectionId, turnId, `${sent} Work through them on paper, and tell me your answers when you're ready.`, "watch");
     } catch (err) {
-      ctx.turn.log("practice_text_failed", { error: err instanceof Error ? err.message.slice(0, 160) : "unknown" });
+      ctx.turn.log("practice_text_failed", { connectionId, by: "flow", ...smsFailure(err) });
       why = optedOut(err) ? "they've replied STOP to Kopallo texts, so " : "the text didn't send just now, so ";
     }
   }
@@ -561,10 +598,28 @@ export async function runFlow(ctx: AppContext, connectionId: string, turnId: str
 
   const reach = reachOf(ctx, connectionId, call);
   const offer = await takeOffer(ctx, connectionId);
+  // Live test 4: an answer to "text them or read them?" that wasn't a plain
+  // yes went to the AI with the offer dropped, and the AI said it was sending
+  // without sending anything. Now the answer is read more widely, a sound
+  // like "um" leaves the offer waiting, and an unclear answer keeps the offer
+  // for one more try and tells the AI exactly how to send it.
+  let unclearNote: string | null = null;
   if (offer) {
-    await dropOffer(ctx, connectionId);
-    const answer = yesOrNo(text);
-    if (answer) return answerOffer(ctx, connectionId, turnId, call, reach, lang, offer, answer);
+    if (isFiller(text)) return { kind: "none" };
+    const answer = offer.kind === "text" ? textOrRead(text) : yesOrNo(text);
+    ctx.turn.log("flow_offer_heard", { connectionId, kind: offer.kind, answer: answer ?? "unclear" });
+    if (answer) {
+      await dropOffer(ctx, connectionId);
+      return answerOffer(ctx, connectionId, turnId, call, reach, lang, offer, answer);
+    }
+    if ((offer.unclear ?? 0) >= 1) await dropOffer(ctx, connectionId);
+    else await putOffer(ctx, connectionId, { ...offer, unclear: (offer.unclear ?? 0) + 1 });
+    if (offer.kind === "text") {
+      const set = await readSet(ctx.store, reach.owner, ctx.turn.now());
+      if (set && !set.texted) {
+        unclearNote = `${HEAD} Kopallo asked whether to text the ${set.items.length} practice questions to their phone or read them out, and their answer wasn't clear. If they want a text, call practice_questions with only number_ok true in this reply; say it's sent only if the tool's result says Texted. If they want them read, read them one at a time, slowly, saying the maths in words, and wait for each answer: ${questionList(set)}. For marking only, never say an answer before they try: ${markingList(set)}. If they said something else, answer it, then ask that one question again. Never say you're sending without calling the tool.)`;
+      }
+    }
   }
 
   const time = readTimeAsk(text);
@@ -573,5 +628,5 @@ export async function runFlow(ctx: AppContext, connectionId: string, turnId: str
   const practice = readPracticeAsk(text);
   if (practice) return askForPractice(ctx, connectionId, turnId, call, reach, lang, practice);
 
-  return { kind: "none" };
+  return unclearNote ? { kind: "note", note: unclearNote } : { kind: "none" };
 }

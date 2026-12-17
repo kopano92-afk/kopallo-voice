@@ -1,3 +1,4 @@
+import { smsFailure } from "../twilio/sms";
 import type { AppContext } from "../context";
 import { callerKey } from "../callerKey";
 import { parseIncoming } from "../twilio/messages";
@@ -268,6 +269,6 @@ async function sendRecap(ctx: AppContext, key: string, learnerSealed: string, bo
     await ctx.ports.sendSms(learner, cfg.recapFrom, body);
     ctx.turn.log("recap_sent");
   } catch (err) {
-    ctx.turn.log("recap_failed", { error: err instanceof Error ? err.message.slice(0, 160) : "unknown" });
+    ctx.turn.log("recap_failed", smsFailure(err));
   }
 }

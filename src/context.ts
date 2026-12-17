@@ -1,3 +1,4 @@
+import { countryPart, smsFailure } from "./twilio/sms";
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { CreateScheduleCommand, DeleteScheduleCommand, SchedulerClient } from "@aws-sdk/client-scheduler";
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
@@ -133,7 +134,14 @@ export function appContext(): AppContext {
       return call.sid;
     },
     async sendSms(to, from, body) {
-      await twilioRest().messages.create({ to, from, body });
+      // Logged here so every text (practice, recaps, reminders) shows whether Twilio took it.
+      try {
+        const m = await twilioRest().messages.create({ to, from, body });
+        log("sms_sent", { sid: m.sid, status: m.status, segments: m.numSegments, to: countryPart(to) });
+      } catch (err) {
+        log("sms_failed", { ...smsFailure(err), to: countryPart(to) });
+        throw err;
+      }
     },
     async sendEmail(to, from, subject, body) {
       ses ??= new SESv2Client({});
