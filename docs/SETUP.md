@@ -233,6 +233,23 @@ One Lambda answers both numbers; only the greeting changes. South African number
 
 Use the US number in the Devpost submission: judges can ring it from the US for the price of a local call.
 
+### 8c. A test call from your computer (when your phone can't ring the US number)
+
+Your Twilio number can ring your phone instead. Kopallo greets you like an ordinary call, and these test calls don't count towards the daily per-number limit. Each one costs call minutes from your Twilio balance. On a Mac, in Terminal (type your Auth Token when asked; it isn't shown or saved):
+
+```bash
+read -s TWILIO_AUTH_TOKEN
+curl -X POST "https://api.twilio.com/2010-04-01/Accounts/YOUR_ACCOUNT_SID/Calls.json" \
+  -u "YOUR_ACCOUNT_SID:$TWILIO_AUTH_TOKEN" \
+  --data-urlencode "To=+27YOUR_MOBILE" \
+  --data-urlencode "From=+1YOUR_TWILIO_NUMBER" \
+  --data-urlencode "Url=PUBLIC_BASE_URL/voice" \
+  --data-urlencode "MachineDetection=Enable" \
+  --data-urlencode "MachineDetectionTimeout=8"
+```
+
+The last two lines turn on Twilio's answering-machine detection ([Twilio docs](https://www.twilio.com/docs/voice/answering-machine-detection)). Twilio listens for up to 8 seconds before asking `/voice` what to do, and sends what it heard as `AnsweredBy`. If a voicemail box picked up (`machine_start` or `fax`), Kopallo hangs up straight away and logs `outbound_machine`. If you answer, you'll hear a second or two of silence before the greeting while Twilio decides. Twilio charges for this check on top of the call ([Call resource](https://www.twilio.com/docs/voice/api/call-resource): the call's price "only reflects the charge for connectivity"), so leave those two lines out if you'd rather not pay for it. Without them, Kopallo still hangs up once the voicemail box starts its menu ("If you are satisfied with your message, press 1"), logged as `voicemail_end`.
+
 ### 9. Browser calling (the Call Kopallo button)
 
 Optional, but it lets judges and learners outside the US call free from a browser and send photos.
@@ -472,6 +489,8 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | `missed_call_answered` | No callback could be booked: the caller's number isn't a South African cellphone or US number, a daily callback limit was reached, or `callback_schedule_failed` shows a scheduler permission problem (10a, 10b). |
 | `callback_placed`, but no ring | Twilio refused the call: check **Monitor** → **Logs** → **Calls** in Twilio, and the Geo permissions in 10c. |
 | `callback_machine` | Voicemail picked up, so Kopallo hung up. |
+| A test call keeps talking to your voicemail | If `voicemail_end` and `ai_said_end` never appear, the Lambda is running an older zip: `call_started` shows `built`, when the zip answering calls was built. Add the `MachineDetection` lines in 8c to hang up before Kopallo speaks. |
+| `toolsOffered` changes from turn to turn | That's the list the free routes get. On a Claude turn, `claudeTools` is the same number every turn, and `cachePct` shows up. If `turn_summary` has neither, the zip on the Lambda is older than the cost saver. |
 | Text booking gets no reply on a US phone | The US number isn't registered for texting yet (10d). The call should still come. |
 | Kopallo says reports aren't available | `REPORT_REVIEW_CODE` isn't set, or `REPORT_DAYS` is `0` (11c). |
 | `/reports` answers 403, and `review_refused` in the logs | The header's code differs from `REPORT_REVIEW_CODE`. |
@@ -499,7 +518,7 @@ Search the log group for these words (CloudWatch → **Log groups** → `/aws/la
 
 | Word | One line per | What it tells you |
 |---|---|---|
-| `turn_summary` | turn | `outcome`, `route` (which model answered), `toolsOffered` (the tools the free routes get; Claude gets every tool every turn), `toolsCalled`, `historyStored`, `historySent`, `language`, and on Claude `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens` and `cachePct` (the share of the prompt read from the cache) for the whole turn; with `LOG_SPEECH=true`, also `heard` and `said` |
+| `turn_summary` | turn | `outcome`, `route` (which model answered), `toolsOffered` (the tools the free routes get, picked per turn, so it changes from turn to turn), `claudeTools` (how many tools Claude gets: every one, every turn, so it stays the same), `toolsCalled`, `historyStored`, `historySent`, `language`, and on Claude `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens` and `cachePct` (the share of the prompt read from the cache) for the whole turn; with `LOG_SPEECH=true`, also `heard` and `said` |
 | `ai_answer` | AI reply | `route`, `ms`, `promptChars`, `estPromptTokens`, `maxTokens`, `after` (routes that failed first); on Claude also the real `inputTokens`, `outputTokens`, cache tokens and `estUsd` (that reply's cost in dollars) |
 | `ai_route_failed` | failed try | `route`, `kind` (`rate`, `auth`, `timeout`...), `status`, `retryAfterSec`, `limit` |
 | `ai_all_failed` | turn no AI could answer | `tried`, `resting` |
@@ -517,6 +536,10 @@ Search the log group for these words (CloudWatch → **Log groups** → `/aws/la
 | `pack_made` | study PDF | `topic`, `questions`, `dropped`, `version` (2 and up for a refine), `level`, `notes`, `example`, `papers` |
 | `pdf_link_texted`, `pdf_link_failed` | study PDF link | the link went by text, or Twilio's error `code` |
 | `pdf_opened` | someone opened a study PDF link | `questions`, `version` and `bytes` (no address or token) |
+| `outbound_machine` | a test call answered by a voicemail box | Twilio's answering-machine check (`MachineDetection=Enable`, step 8c) heard a machine (`answeredBy`), so Kopallo hung up before the call started |
+| `voicemail_end` | a voicemail box or phone menu on the call | the line sounded like a recording ("leave your message after the tone", "press 1 to...", "the person you are calling is not available"), so Kopallo hung up at once without replying (`words` is the length of the line, never its words) |
+| `ai_said_end`, then `call_goodbye_end` | AI reply | the AI said it was ending the call ("I'm ending the call now. Goodbye."), so Kopallo hung up once that was said |
+| `call_started` | call | `outbound` (a call you placed), `answeredBy` (Twilio's answering-machine result, when you asked for it), `built` (when the Lambda zip was built, in UTC: check it matches the zip you uploaded) |
 | `call_limit_skipped` | a call you placed from your Twilio account | the daily per-number limit (`MAX_CALLS_PER_CALLER_PER_DAY`, default 10) only counts calls that ring in, so test calls don't lock you out |
 | `prompt_lang` | learner line | the language Twilio's listener reported for that line |
 

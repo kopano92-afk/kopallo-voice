@@ -5,7 +5,14 @@ import { callbackPlan } from "../features/callbacks";
 import { conversationRelayTwiml, twimlDocument } from "../twilio/twiml";
 import { forbidden, formParams, verifyTwilioWebhook, xml, type HttpEvent, type HttpResult } from "./common";
 
-const MACHINE = new Set(["machine_start", "machine_end_beep", "machine_end_silence", "machine_end_other", "fax"]);
+/**
+ * Twilio's AnsweredBy values that mean no person picked up. "Enable" gives
+ * machine_start, human, fax or unknown; "DetectMessageEnd" gives the three
+ * machine_end_ values instead of machine_start
+ * (https://www.twilio.com/docs/voice/answering-machine-detection).
+ * "unknown" and "human" go on to Kopallo.
+ */
+export const MACHINE = new Set(["machine_start", "machine_end_beep", "machine_end_silence", "machine_end_other", "fax"]);
 
 /**
  * Twilio asks this what to do when a learner picks up a callback. If an

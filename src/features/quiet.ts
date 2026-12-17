@@ -2,6 +2,7 @@ import type { AppContext, Job, QuietReason } from "../context";
 import { endSession } from "../twilio/messages";
 import { runTurn, BUSY_DEFAULT, END_QUIET, QUIET_NOTE_HEAD } from "../tutor/turn";
 import { timerRunning } from "./timer";
+import { hangUpIfAiEnded } from "./goodbye";
 
 /**
  * What Kopallo does when the line goes quiet. ConversationRelay sends
@@ -138,6 +139,8 @@ export async function runQuiet(ctx: AppContext, job: QuietJob): Promise<QuietOut
   const outcome = await runTurn(ctx.turn, job.connectionId, turnId);
   ctx.turn.log("quiet_check_in", { connectionId: job.connectionId, why: job.why, outcome });
   if (outcome !== "answered") return "checked-in";
+  // A check-in to a voicemail box can end with the AI saying it is ending the call: Kopallo does.
+  if ((await hangUpIfAiEnded(ctx, job.connectionId, turnId)) !== "none") return "ended";
 
   const after = await ctx.store.getCall(job.connectionId);
   if (!after || after.activeTurn !== turnId) return "checked-in";
@@ -161,6 +164,7 @@ async function runBusyRetry(ctx: AppContext, job: QuietJob): Promise<QuietOutcom
   const outcome = await runTurn(ctx.turn, job.connectionId, turnId);
   ctx.turn.log("busy_retry", { connectionId: job.connectionId, round: job.round, outcome });
   if (outcome === "answered") {
+    if ((await hangUpIfAiEnded(ctx, job.connectionId, turnId)) !== "none") return "ended";
     await watchAfterReply(ctx, job.connectionId, turnId);
     return "answered";
   }

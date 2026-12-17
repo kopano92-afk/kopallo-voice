@@ -4,6 +4,8 @@ import { photoWayFor, welcomeFor } from "../twilio/photoWay";
 import { conversationRelayTwiml, sayAndHangUp, twimlDocument } from "../twilio/twiml";
 import { bookCallback } from "../features/callbacks";
 import { greetingLanguageLine } from "../features/languages";
+import { MACHINE } from "./callbackAnswer";
+import { BUILT } from "../built";
 import { forbidden, formParams, verifyTwilioWebhook, xml, type HttpEvent, type HttpResult } from "./common";
 
 export const DAILY_LIMIT_MESSAGE =
@@ -38,6 +40,17 @@ export async function handleVoice(ctx: AppContext, event: HttpEvent): Promise<Ht
   const from = (outbound ? params.To : params.From) ?? "";
   const to = (outbound ? params.From : params.To) ?? "";
   const expires = endOfDayPlus(now);
+
+  // A call placed from our account with MachineDetection=Enable (docs/SETUP.md,
+  // "Try it without a US number"): Twilio waits for its answering-machine
+  // check before asking this URL, and sends the answer as AnsweredBy. A
+  // voicemail box is hung up on at once (live test 6: Kopallo talked to one
+  // for a minute). Without the parameter AnsweredBy is absent, and the voicemail
+  // check on the call itself still hangs up.
+  if (outbound && MACHINE.has(params.AnsweredBy ?? "")) {
+    ctx.turn.log("outbound_machine", { callSid: params.CallSid ?? null, answeredBy: params.AnsweredBy ?? null });
+    return xml(twimlDocument("<Hangup/>"));
+  }
 
   // A missed-call line: refuse the call, so it costs the learner nothing,
   // and ring them back a few minutes later. If no callback can be booked
@@ -74,7 +87,13 @@ export async function handleVoice(ctx: AppContext, event: HttpEvent): Promise<Ht
     const ok = await store.countWithin(`calls#${key}#${dayKey(now)}`, cfg.maxCallsPerCallerPerDay, expires);
     if (!ok) return xml(sayAndHangUp(DAILY_LIMIT_MESSAGE));
   }
-  ctx.turn.log("call_started", { callSid: params.CallSid ?? null, web: from.startsWith("client:"), outbound });
+  ctx.turn.log("call_started", {
+    callSid: params.CallSid ?? null,
+    web: from.startsWith("client:"),
+    outbound,
+    answeredBy: params.AnsweredBy ?? null,
+    built: BUILT,
+  });
   // The same Lambda serves every number pointed at it (for example a US and a
   // South African one). Only the greeting changes, to name a photo route this
   // call really has.

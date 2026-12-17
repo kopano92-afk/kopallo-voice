@@ -3,6 +3,7 @@ import { endSession } from "../twilio/messages";
 import { END_GOODBYE } from "../tutor/turn";
 import { speakingMs } from "./quiet";
 import { checkHangKey } from "./checkBack";
+import { aiSaysItIsEnding, isVoicemailPrompt } from "./voicemail";
 
 /**
  * Hanging up when the learner says goodbye.
@@ -120,4 +121,31 @@ export async function hangUpForCheckBack(ctx: AppContext, connectionId: string, 
   const outcome = await hangUpAfterGoodbye(ctx, connectionId, turnId);
   ctx.turn.log("check_back_hang_up", { connectionId, outcome });
   return outcome;
+}
+
+/**
+ * After an AI reply: if the AI said it is ending the call now ("I'm ending
+ * the call now. Goodbye."), hangs up once that has been said, the same way
+ * as after a goodbye. "none" when the reply said no such thing. Live test 6:
+ * the AI said this to a voicemail menu and the call ran on for a minute.
+ */
+export async function hangUpIfAiEnded(ctx: AppContext, connectionId: string, turnId: string): Promise<GoodbyeOutcome | "none"> {
+  const call = await ctx.store.getCall(connectionId);
+  if (!call || call.activeTurn !== turnId) return "none";
+  if (!aiSaysItIsEnding(lastReply(call.history))) return "none";
+  ctx.turn.log("ai_said_end", { connectionId });
+  return hangUpAfterGoodbye(ctx, connectionId, turnId);
+}
+
+/**
+ * When the caller's line is a voicemail box or a phone menu ("If you are
+ * satisfied with your message, press 1"), ends the call at once, with no
+ * reply: nobody is there to hear one, and every second of a call costs.
+ * False when the line sounds like a learner.
+ */
+export async function hangUpOnVoicemail(ctx: AppContext, connectionId: string, text: string): Promise<boolean> {
+  if (!isVoicemailPrompt(text)) return false;
+  ctx.turn.log("voicemail_end", { connectionId, words: text.trim().split(/\s+/).length });
+  await ctx.turn.send(connectionId, endSession(END_GOODBYE));
+  return true;
 }

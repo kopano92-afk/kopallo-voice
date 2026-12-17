@@ -11,6 +11,8 @@ await build({
   minify: true,
   sourcemap: false,
   legalComments: "linked",
+  // Logged in call_started, so CloudWatch shows which zip answered a call.
+  define: { __KOPALLO_BUILT__: JSON.stringify(new Date().toISOString().slice(0, 16) + "Z") },
   // Some bundled CommonJS code calls require(); give ESM output one.
   banner: { js: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);" },
 });

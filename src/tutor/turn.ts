@@ -535,7 +535,10 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
     outcome: gone ? "gone" : superseded ? "superseded" : outcome,
     route,
     rounds,
+    // The tools the free routes (Groq, Cerebras, OpenRouter) got: picked per turn, so this list changes.
     toolsOffered: ["check_working", ...offered],
+    // Claude always gets every tool (cached), so this number stays the same on every Claude turn.
+    claudeTools: 1 + FEATURE_TOOLS.length,
     stepsChecked,
     stepsWrong,
     toolsCalled,

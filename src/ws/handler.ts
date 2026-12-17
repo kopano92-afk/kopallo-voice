@@ -10,7 +10,7 @@ import { BUSY_DEFAULT } from "../tutor/turn";
 import { greetingLanguageLine } from "../features/languages";
 import { handleSwitchError, listenMixedAtStart } from "../features/languageSwitch";
 import { heardTagKey } from "../features/languageFollow";
-import { hangUpAfterGoodbye, hangUpForCheckBack } from "../features/goodbye";
+import { hangUpAfterGoodbye, hangUpForCheckBack, hangUpIfAiEnded, hangUpOnVoicemail } from "../features/goodbye";
 import { runFlow } from "../features/flow";
 import { learnerSpokeDuringTimer } from "../features/timer";
 import { seal, unseal } from "../crypto/seal";
@@ -174,6 +174,8 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
       }
       // Words after the first few seconds of a thinking timer end it: the learner is back.
       await learnerSpokeDuringTimer(store, connectionId, receivedAt, ctx.turn.log).catch(() => undefined);
+      // A voicemail box or a phone menu answered (live test 6): end the call now, with no reply.
+      if (await hangUpOnVoicemail(ctx, connectionId, text).catch(() => false)) return { statusCode: 200 };
       const turnId = ctx.newId();
       if (!(await store.enqueue(connectionId, text, turnId))) return { statusCode: 200 };
       // Goodbye, "give me 5 minutes" and "give me 10 questions" are handled in
@@ -197,7 +199,10 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
       ctx.turn.log("turn_done", { connectionId, outcome });
       if (outcome === "answered") {
         // A check-back booked in this turn: Kopallo hangs up after saying when it will call back.
-        if ((await hangUpForCheckBack(ctx, connectionId, turnId)) === "none") await watchAfterReply(ctx, connectionId, turnId);
+        // The AI said it is ending the call ("I'm ending the call now. Goodbye."): Kopallo does, once it's said.
+        if ((await hangUpForCheckBack(ctx, connectionId, turnId)) === "none" && (await hangUpIfAiEnded(ctx, connectionId, turnId)) === "none") {
+          await watchAfterReply(ctx, connectionId, turnId);
+        }
       } else if (outcome === "unavailable") {
         // Every AI was busy: the learner heard "give me a few seconds", and their words were kept.
         await startQuiet(ctx, busyRetryJob(connectionId, turnId, BUSY_DEFAULT));

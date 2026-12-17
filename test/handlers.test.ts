@@ -60,6 +60,37 @@ describe("POST /voice", () => {
     for (let i = 0; i < 3; i++) expect((await handleVoice(t.ctx, ev())).body).toContain("<ConversationRelay");
     expect(t.logs.filter((l) => l.event === "call_limit_skipped")).toHaveLength(3);
   });
+
+  it("hangs up an outbound call that Twilio's answering-machine check says a machine answered (live test 6)", async () => {
+    const out = (answeredBy?: string) =>
+      twilioPost("/voice", {
+        AccountSid: ACCOUNT_SID,
+        CallSid: "CA9",
+        Direction: "outbound-api",
+        From: "+15550001111",
+        To: "+27820000000",
+        ...(answeredBy ? { AnsweredBy: answeredBy } : {}),
+      });
+    for (const machine of ["machine_start", "machine_end_beep", "machine_end_silence", "machine_end_other", "fax"]) {
+      const t = makeContext();
+      const res = await handleVoice(t.ctx, out(machine));
+      expect(res.body).toContain("<Hangup/>");
+      expect(res.body).not.toContain("<ConversationRelay");
+      expect(t.logs.find((l) => l.event === "outbound_machine")?.detail).toMatchObject({ answeredBy: machine });
+    }
+    // A person, an unsure answer, or no check at all: Kopallo answers.
+    for (const other of ["human", "unknown", undefined]) {
+      const t = makeContext();
+      expect((await handleVoice(t.ctx, out(other))).body).toContain("<ConversationRelay");
+      expect(t.logs.find((l) => l.event === "call_started")?.detail).toMatchObject({ answeredBy: other ?? null, built: "dev" });
+    }
+  });
+
+  it("ignores AnsweredBy on a call someone rang in on", async () => {
+    const t = makeContext();
+    const res = await handleVoice(t.ctx, twilioPost("/voice", { AccountSid: ACCOUNT_SID, From: "+27820000000", AnsweredBy: "machine_start" }));
+    expect(res.body).toContain("<ConversationRelay");
+  });
 });
 
 describe("two numbers on one Lambda", () => {
