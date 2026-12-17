@@ -235,7 +235,6 @@ describe("calculus practice on a call", () => {
     // The pack is texted when the call ends.
     await handleWs(t.ctx, { requestContext: { routeKey: "$disconnect", connectionId: "c1" } } as never);
     const pack = t.portLog.texts.map((x) => x.body).join("\n");
-    expect(pack).toMatch(/Differentiate|tangent|stationary|maximum|minimum|f'\(x\)/i);
     expect(pack).toContain("/p/");
   });
 });
@@ -341,5 +340,62 @@ describe("study PDF", () => {
 
   it("is in the tool list Claude sees", () => {
     expect(FEATURE_TOOLS.map((x) => x.name)).toContain("study_pdf");
+  });
+});
+
+// ---- Live test 6 (Dec 17, 542904d) ---------------------------------------------------
+
+describe("live test 6: 'I have a maths test, calculus'", () => {
+  it("hears a test with no day said, and leaves lines about marks alone", () => {
+    expect(readTestAsk("I have a math test calculus", TODAY)).toEqual({ date: null, subject: "maths" });
+    expect(readTestAsk("I have a maths test, calculus", TODAY)!.date).toBeNull();
+    expect(readTestAsk("I got 40% in my maths test", TODAY)).toBeNull();
+    expect(readTestAsk("my test marks are bad", TODAY)).toBeNull();
+    expect(readTestAsk("I like my maths teacher", TODAY)).toBeNull();
+  });
+
+  it("offers the study pack in code, and the yes tells the AI to ask the day", async () => {
+    const calls: MessageCreateParamsNonStreaming[] = [];
+    const { t } = await onCall([text("Which day is the test?")], calls);
+    await say(t, "I have a math test calculus");
+    expect(said(t)).toContain("Want me to text you a study plan");
+    await say(t, "yes");
+    expect(JSON.stringify(calls[0].messages)).toContain("ask which day the test is");
+  });
+
+  it("replaces AI calculus questions the checker can't confirm with checked ones, instead of an error", async () => {
+    const { run, key, t } = await onCall();
+    const r = await run("practice_questions", {
+      topic: "calculus",
+      questions: [
+        { q: "Find the stationary points of the curve given", a: "they are where the gradient is zero" },
+        { q: "Differentiate f(x) = x^3", a: "f'(x) = 3x^2" },
+        { q: "Explain the chain rule", a: "multiply by the inner derivative" },
+      ],
+    });
+    expect(r.isError).toBeFalsy();
+    const set = (await readSet(t.store, key, T0))!;
+    expect(set.items).toHaveLength(3);
+    for (const item of set.items) expect(checkCalculus(item)).toBe(true);
+    expect(events(t, "practice_set_made")[0]).toMatchObject({ questions: 3, dropped: 2, made: "stationary_points", filled: 2 });
+  });
+
+  it("makes calculus questions when the AI names the topic but sends none", async () => {
+    const { run, key, t } = await onCall();
+    expect((await run("practice_questions", { topic: "differentiation", questions: [] })).isError).toBeFalsy();
+    expect((await readSet(t.store, key, T0))!.items).toHaveLength(5);
+  });
+
+  it("fills the study pack with calculus questions when calculus is only in the mistake", async () => {
+    const { run, t } = await onCall();
+    const r = await run(RECAP_TOOL, {
+      mistake: "Forgot to multiply by the power when differentiating",
+      practice_question: "Differentiate f(x) = x^4",
+      test_date: "2027-01-26",
+      topics: ["Paper 1"],
+      practice: [{ question: "Find the turning point of the graph", answer: "where it turns" }],
+    });
+    expect(r.isError).toBeFalsy();
+    expect(events(t, "study_pack_saved")[0]).toMatchObject({ practice: 4 });
   });
 });

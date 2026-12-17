@@ -63,6 +63,12 @@ export async function handleVoice(ctx: AppContext, event: HttpEvent): Promise<Ht
   if (from.startsWith("client:")) {
     const ok = await store.countWithin(`webcalls#${dayKey(now)}`, cfg.maxWebCallsPerDay, expires);
     if (!ok) return xml(sayAndHangUp(WEB_LIMIT_MESSAGE));
+  } else if (outbound) {
+    // A call placed from our own Twilio account with the REST API (only someone
+    // holding the account's keys can do that, like a tester's curl), so it isn't
+    // held to the per-learner limit that guards against strangers running up costs.
+    // Live test 6: ten test calls in a day locked the tester out.
+    ctx.turn.log("call_limit_skipped", { outbound: true });
   } else {
     const key = callerKey(cfg.callerHashSecret, from || "unknown");
     const ok = await store.countWithin(`calls#${key}#${dayKey(now)}`, cfg.maxCallsPerCallerPerDay, expires);

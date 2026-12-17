@@ -53,6 +53,13 @@ describe("POST /voice", () => {
     // The counter key holds a hash, never the number.
     expect([...t.store.counts.keys()].join()).not.toContain("27820000000");
   });
+
+  it("doesn't count calls placed from our own account (a tester's outbound call)", async () => {
+    const t = makeContext({ cfg: testConfig({ maxCallsPerCallerPerDay: 1 }) });
+    const ev = () => twilioPost("/voice", { AccountSid: ACCOUNT_SID, Direction: "outbound-api", From: "+15550001111", To: "+27820000000" });
+    for (let i = 0; i < 3; i++) expect((await handleVoice(t.ctx, ev())).body).toContain("<ConversationRelay");
+    expect(t.logs.filter((l) => l.event === "call_limit_skipped")).toHaveLength(3);
+  });
 });
 
 describe("two numbers on one Lambda", () => {

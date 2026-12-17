@@ -517,6 +517,7 @@ Search the log group for these words (CloudWatch → **Log groups** → `/aws/la
 | `pack_made` | study PDF | `topic`, `questions`, `dropped`, `version` (2 and up for a refine), `level`, `notes`, `example`, `papers` |
 | `pdf_link_texted`, `pdf_link_failed` | study PDF link | the link went by text, or Twilio's error `code` |
 | `pdf_opened` | someone opened a study PDF link | `questions`, `version` and `bytes` (no address or token) |
+| `call_limit_skipped` | a call you placed from your Twilio account | the daily per-number limit (`MAX_CALLS_PER_CALLER_PER_DAY`, default 10) only counts calls that ring in, so test calls don't lock you out |
 | `prompt_lang` | learner line | the language Twilio's listener reported for that line |
 
 ## Adding the physics checker

@@ -44,6 +44,10 @@ function weekdayOf(day: string): number {
 const HAS_TEST = /\b(?:test|tests|exam|exams|assessment|quiz)\b/;
 const MINE = /\b(?:i have|i've got|i got|i've|i'm writing|i am writing|i'm doing|i write|we have|we've got|we're writing|we are writing|we write|there's|there is|my|our)\b/;
 const NOT_A_TEST_ASK = /\?|\btest me\b|\bquiz me\b|\b(?:went|was|wrote|did|failed|passed|got back)\b/;
+// With no day said, only a plain "I have a test" counts (live test 6: "I have a maths test, calculus"),
+// never a line about marks or results.
+const COMING_NO_DAY = /\b(?:i have|i've got|i'm writing|i am writing|we have|we've got|we're writing|we are writing|there's|there is) (?:a |an |my |our )?(?:\w+ ){0,3}(?:test|exam|assessment)\b/;
+const RESULTS = /\b(?:results?|marks?|scored?|percent|out of|report)\b|%|\bgot \d/;
 
 /** The day in their words, from `today` (YYYY-MM-DD). Undefined when no day was said. */
 function dayIn(line: string, today: string): string | null | undefined {
@@ -88,8 +92,11 @@ function dayIn(line: string, today: string): string | null | undefined {
 export function readTestAsk(text: string, today: string): TestAsk | null {
   const line = plain(text);
   if (!line || line.split(" ").length > 25 || !HAS_TEST.test(line) || !MINE.test(line) || NOT_A_TEST_ASK.test(line)) return null;
-  const day = dayIn(line, today);
-  if (day === undefined) return null;
+  let day = dayIn(line, today);
+  if (day === undefined) {
+    if (!COMING_NO_DAY.test(line) || RESULTS.test(line)) return null;
+    day = null;
+  }
   if (day !== null) {
     const ahead = daysBetween(today, day);
     if (ahead < 1 || ahead > MAX_TEST_DAYS_AHEAD) return null;

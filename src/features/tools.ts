@@ -463,7 +463,7 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
         const { dropped } = checked;
         let kept = checked.kept;
         // A calculus test gets Kopallo's own checked calculus questions (live test 6: the AI's were all dropped).
-        const calcKind = calculusKindIn(pack.topics.join(" "));
+        const calcKind = calculusKindIn([...pack.topics, mistake, question, ...pack.practice.map((p) => p.question)].join(" "));
         if (calcKind && kept.length < MAX_PACK_PRACTICE) {
           const have = new Set(kept.map((k) => k.question));
           kept = kept.concat(makeCalculus(calcKind, MAX_PACK_PRACTICE - kept.length, "standard").filter((k) => !have.has(k.question)));
@@ -718,13 +718,18 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
         let set: PracticeSet | null = null;
         let droppedWords = "";
         const make = field(input, "make");
-        if (CALCULUS_KINDS.includes(make as CalculusKind) && field(input, "questions") === undefined) {
+        const rawQuestions = field(input, "questions");
+        const noQuestions = rawQuestions === undefined || (Array.isArray(rawQuestions) && rawQuestions.length === 0);
+        // A calculus topic named with no questions is the same ask as make (live test 6).
+        const topicKind = calculusKindIn(String(field(input, "topic") ?? ""));
+        const askedKind = CALCULUS_KINDS.includes(make as CalculusKind) ? (make as CalculusKind) : noQuestions ? topicKind : null;
+        if (askedKind && noQuestions) {
           // Kopallo makes calculus questions itself: the checker can't trust the AI's calculus answers.
           const c = field(input, "count");
           const count = typeof c === "number" && Number.isInteger(c) ? Math.min(10, Math.max(1, c)) : 5;
           const lv = field(input, "level");
           const level: CalcLevel = lv === "easier" || lv === "harder" ? lv : "standard";
-          const kind = make as CalculusKind;
+          const kind = askedKind;
           const items = makeCalculus(kind, count, level);
           if (items.length === 0) return { content: "Kopallo couldn't make those questions just now. Make a few yourself instead.", isError: true };
           set = { id: deps.newId(), topic: CALCULUS_NAMES[kind], items, at: now, texted: false };
@@ -738,7 +743,21 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
         } else {
           const parsed = readSetInput(input as Record<string, unknown>);
           if (typeof parsed === "string") return { content: `INVALID_INPUT: ${parsed}.`, isError: true };
-          const { kept, dropped } = checkSet(parsed.items);
+          const checked = checkSet(parsed.items);
+          const { dropped } = checked;
+          let kept = checked.kept;
+          // Calculus questions the checker couldn't confirm are replaced with Kopallo's own checked ones,
+          // so a calculus ask always gets questions instead of an error (live test 6).
+          const calcKind = askedKind ?? calculusKindIn(`${parsed.topic} ${parsed.items.map((i) => i.question).join(" ")}`);
+          let filled = 0;
+          if (calcKind && kept.length < parsed.items.length) {
+            const have = new Set(kept.map((k) => k.question));
+            const lv = field(input, "level");
+            const level: CalcLevel = lv === "easier" || lv === "harder" ? lv : "standard";
+            const extra = makeCalculus(calcKind, parsed.items.length - kept.length, level).filter((k) => !have.has(k.question));
+            filled = extra.length;
+            kept = kept.concat(extra);
+          }
           if (kept.length === 0) {
             return {
               content: "INVALID_INPUT: none of the answers checked out with the maths checker. Write each question as maths, like Solve 2x + 5 = 17 with answer x = 6, fix the answers, and try again.",
@@ -747,8 +766,9 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
           }
           set = { id: deps.newId(), topic: parsed.topic, items: kept, at: now, texted: false };
           await saveSet(store, owner, set);
-          deps.log("practice_set_made", { questions: kept.length, dropped });
-          if (dropped > 0) droppedWords = ` ${dropped} question${dropped === 1 ? "" : "s"} didn't check out with the maths checker, so ${dropped === 1 ? "it was" : "they were"} left off.`;
+          deps.log("practice_set_made", { questions: kept.length, dropped, ...(filled > 0 ? { made: calcKind, filled } : {}) });
+          if (filled > 0) droppedWords = ` ${dropped} of your questions couldn't be checked, so Kopallo put in ${filled} of its own checked calculus questions instead. Use the list below, not your own.`;
+          else if (dropped > 0) droppedWords = ` ${dropped} question${dropped === 1 ? "" : "s"} didn't check out with the maths checker, so ${dropped === 1 ? "it was" : "they were"} left off.`;
         }
         const n = set.items.length;
         const marking = ` For marking only, never say an answer before they try: ${markingList(set)}. Check their answers with check_working.`;

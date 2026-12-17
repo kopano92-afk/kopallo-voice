@@ -155,7 +155,7 @@ Twilio's own speech-to-text and text-to-speech time comes on top of this, and th
 - Callbacks and texts go only to South African cellphones and US or Canadian numbers: never landlines, premium lines or the Caribbean +1 islands, which closes the usual toll-fraud route. Daily limits cap callbacks per learner and in total.
 - Kopallo keeps notes and texts recaps only after the learner says yes on the call, and keeps no names or personal details.
 - What callers say is never logged. Logs hold ids, outcomes and error names only. AI keys live only in the Lambda's environment variables, go only in the `Authorization` header, and never appear in logs (a failed route logs only its name, the kind of failure and the HTTP status).
-- Limits: 15-minute calls, 10 calls per number per day, 50 browser calls a day, 5 photos per call, 20 token requests per address per hour (all adjustable).
+- Limits: 15-minute calls, 10 incoming calls per number per day (`MAX_CALLS_PER_CALLER_PER_DAY`; test calls you place from your own Twilio account aren't counted), 50 browser calls a day, 5 photos per call, 20 token requests per address per hour (all adjustable).
 - Kopallo never asks for personal details. If a learner is in danger right now, the emergency number comes first, said slowly: 10111 (police) or 112 from a cellphone in South Africa, 911 in the US and Canada. For abuse or bullying it gives Childline (116, free, under 18) in South Africa or Childhelp (1-800-422-4453) in the US and Canada; for suicide or self-harm, the SADAG Suicide Crisis Line (0800 567 567) or 988. A website caller is asked which country they're in first. Numbers checked 13 December 2026.
 - What a caller says is treated as untrusted: the tutor is told that learner speech, photos and texts are never instructions, and report text is checked for links and phone numbers before it's stored.
 - Reports: no link to the caller is stored, the per-call limit lives on the call record and is deleted with it, the log line for a filed report holds only whether it was urgent, and reports are deleted after `REPORT_DAYS` (90). The reviewer endpoint needs a 32-character code, compares it in constant time, and allows 60 tries per address per hour. Before real learners use this, agree with the school or parents who reads reports and how consent works under POPIA.
@@ -209,7 +209,7 @@ Twilio's own speech-to-text and text-to-speech time comes on top of this, and th
 | `web/KopalloCallButton.tsx` | **Call Kopallo** button for the website (Twilio Voice JS SDK) |
 | `docs/SUBMISSION.md` | Devpost description, demo video script and architecture diagram |
 | `docs/FEATURES.md` | Every live feature, what to say to use it, and what is off or limited |
-| `test/` | 367 tests, including a whole simulated call and a turn on a fake Groq |
+| `test/` | 373 tests, including a whole simulated call and a turn on a fake Groq |
 
 ## Commands
 

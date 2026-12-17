@@ -608,7 +608,7 @@ export function packOfferLine(dayWords: string): string {
 /** What the AI is told once the learner answers the study pack offer. */
 export function packAnswerNote(date: string | null, answer: "yes" | "no"): string {
   if (answer === "no") return `${HEAD} the learner said no to the study pack text. Say that's fine, and help with whatever they'd like to practise.)`;
-  const when = date ? `test_date ${date}` : "no test_date (they gave no day)";
+  const when = date ? `test_date ${date}` : "test_date (they gave no day yet, so ask which day the test is in the same short question as the topics)";
   return `${HEAD} the learner said yes to the study pack. If you don't know yet which topics the test covers, ask that one short question first. Then call text_recap with ${when}, the topics, a mistake and practice_question (from this call, or a first step on the topic), and calendar true. Ask once whether they'd like a daily reminder text, and at what time; if yes, add daily_texts true and daily_time. For calculus topics Kopallo adds its own checked calculus questions. Everything is texted to their phone, with the private plan link, so never say you can't send a link.)`;
 }
 
