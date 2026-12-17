@@ -102,7 +102,7 @@ describe("doing the work out loud", () => {
     await t.store.createCall("c1", Date.now());
     await t.store.enqueue("c1", "please file it", "t1");
     await runTurn(t.ctx.turn, "c1", "t1");
-    expect(spoken(t.sent)[0].token).toBe("One moment, I'm filing your report.");
+    expect(spoken(t.sent)[0].token).toBe("One moment, I'm filing your report. ");
   });
 });
 

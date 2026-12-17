@@ -32,7 +32,13 @@ export interface JsonJob {
 
 /** Claude, through Anthropic's own API (the main paid route) or Amazon Bedrock (optional). */
 export interface ClaudeBackend {
-  stream(params: MessageCreateParamsNonStreaming, onText: (d: string) => void, signal: AbortSignal): Promise<Message>;
+  stream(
+    params: MessageCreateParamsNonStreaming,
+    onText: (d: string) => void,
+    signal: AbortSignal,
+    /** Called when the reply starts a tool call, with the tool's name. */
+    onToolStart?: (name: string) => void,
+  ): Promise<Message>;
   json(model: string, job: JsonJob, signal: AbortSignal): Promise<unknown>;
 }
 export type BedrockBackend = ClaudeBackend;
@@ -220,7 +226,7 @@ export class AiChain {
    * "groq:qwen/qwen3.8-27b", for the turn's log.
    */
   stream(routes: AiRoute[]): StreamFn {
-    return async (params, onText, signal, onWait, freeRouteTools) => {
+    return async (params, onText, signal, onWait, freeRouteTools, onToolStart) => {
       let tried = 0;
       let waited = false;
       const limited = new Set<string>();
@@ -239,7 +245,7 @@ export class AiChain {
           };
           const askedAt = this.deps.now();
           try {
-            const { message, promptChars, maxTokens } = await this.streamOne(route, params, say, signal, freeRouteTools);
+            const { message, promptChars, maxTokens } = await this.streamOne(route, params, say, signal, freeRouteTools, onToolStart);
             const use = tokenUse(message);
             const cost = route.provider === "anthropic" ? haikuCostUsd(route.model, use) : null;
             this.deps.log("ai_answer", {
@@ -290,13 +296,14 @@ export class AiChain {
     onText: (d: string) => void,
     signal: AbortSignal,
     freeRouteTools?: ReadonlySet<string>,
+    onToolStart?: (name: string) => void,
   ): Promise<{ message: Message; promptChars: number; maxTokens: number }> {
     if (route.provider === "bedrock" || route.provider === "anthropic") {
       const backend = route.provider === "bedrock" ? this.deps.bedrock! : this.deps.anthropic!;
       const promptChars = JSON.stringify({ system: params.system, tools: params.tools, messages: params.messages }).length;
       // Claude through the API gets the same reply cap as the free routes: short spoken answers cost less.
       const maxTokens = route.provider === "anthropic" ? Math.min(params.max_tokens, this.deps.compatMaxTokens) : params.max_tokens;
-      const message = await backend.stream({ ...params, model: route.model, max_tokens: maxTokens }, onText, signal);
+      const message = await backend.stream({ ...params, model: route.model, max_tokens: maxTokens }, onText, signal, onToolStart);
       return { message, promptChars, maxTokens };
     }
     const provider = this.deps.compat[route.provider as "groq" | "cerebras" | "openrouter"]!;

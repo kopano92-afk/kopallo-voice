@@ -35,6 +35,12 @@ export type StreamFn = (
    * Claude gets every tool on every turn, so its cached prefix stays the same.
    */
   freeRouteTools?: ReadonlySet<string>,
+  /**
+   * Called as soon as Claude starts writing a tool call, with the tool's name,
+   * so a short "Let me check that." can go out while the tool's input is still
+   * being written, rather than after it (live test 9: 2.1 s of silence).
+   */
+  onToolStart?: (name: string) => void,
 ) => Promise<Message>;
 
 export interface TurnSettings {
@@ -412,6 +418,8 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
   let firstPhraseChars: number | null = null;
   let rounds = 0;
   let held = false;
+  // Why a turn stopped early: the caller talked over it, or more of their words came in.
+  let stoppedBy: "caller_cut_in" | "more_words" | "unknown" | null = null;
 
   const stop = (why: "superseded" | "gone") => {
     if (why === "superseded") superseded = true;
@@ -456,6 +464,7 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
       // Every tool for Claude, every turn: a fixed tool list keeps the cached prefix the same.
       const params = buildParams(settings, messages, round < MAX_TOOL_ROUNDS, cue, null);
       let roundSpoke = false;
+      let toolLineSaid = false;
       rounds = round + 1;
       const askedAt = deps.now();
       if (aiAskedMs === null) aiAskedMs = askedAt - started;
@@ -479,6 +488,15 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
         },
         // The free routes still get only the tools this turn may need (their per-minute token limits).
         offered,
+        (name) => {
+          // Claude has started a tool call: say what's happening now, not after the call is written.
+          if (toolLineSaid) return;
+          toolLineSaid = true;
+          const before = stripSelfTalk(chunker.flush() ?? "");
+          if (before.trim()) speak(/\s$/.test(before) ? before : `${before} `, false);
+          else if (!roundSpoke) speak(`${workingPhrase([name])} `, false);
+          roundSpoke = true;
+        },
       );
 
       route = typeof message.model === "string" ? message.model : route;
@@ -505,8 +523,8 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
         // the tool runs, not after; with no words, a short line says what's happening.
         const before = stripSelfTalk(chunker.flush() ?? "");
         if (before.trim()) speak(/\s$/.test(before) ? before : `${before} `, false);
-        else if (!roundSpoke) {
-          speak(workingPhrase(message.content.flatMap((b) => (b.type === "tool_use" ? [b.name] : []))), false);
+        else if (!roundSpoke && !toolLineSaid) {
+          speak(`${workingPhrase(message.content.flatMap((b) => (b.type === "tool_use" ? [b.name] : [])))} `, false);
         }
         // Wait until those words have gone out, so the learner hears them first.
         await chain;
@@ -542,11 +560,24 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
   }
   await chain;
 
+  if (superseded) {
+    // "superseded" alone said nothing about why (live test 9): name it for the log.
+    try {
+      const now = await store.getCall(connectionId);
+      const active = now?.activeTurn ?? "";
+      stoppedBy = active.startsWith("interrupt-") ? "caller_cut_in" : active ? "more_words" : "unknown";
+    } catch {
+      stoppedBy = "unknown";
+    }
+  }
   const askedAgain = !superseded && !gone && reasked(spoken, earlierReplies(state.history));
   if (askedAgain) deps.log("kopallo_reasked", { connectionId });
   deps.log("turn_timing", {
     connectionId,
     outcome: gone ? "gone" : superseded ? "superseded" : outcome,
+    ...(stoppedBy ? { stoppedBy } : {}),
+    // How much of the reply had gone out when it stopped (characters, no words logged).
+    ...(superseded ? { spokenChars: spoken.trim().length } : {}),
     waitMs: lockedAt - started,
     firstWordsMs: firstWordsAt === null ? null : firstWordsAt - started,
     aiAskedMs,
@@ -559,6 +590,7 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
   deps.log("turn_summary", {
     connectionId,
     outcome: gone ? "gone" : superseded ? "superseded" : outcome,
+    ...(stoppedBy ? { stoppedBy } : {}),
     route,
     rounds,
     // The tools the free routes (Groq, Cerebras, OpenRouter) got: picked per turn, so this list changes.

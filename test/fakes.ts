@@ -105,11 +105,13 @@ export interface Scripted {
   message: Partial<Message> & Pick<Message, "content" | "stop_reason">;
   /** Runs after the first delta, e.g. to simulate the caller cutting in. */
   afterFirstDelta?: () => Promise<void> | void;
+  /** Runs right after a tool call starts, before its input is finished (to see what was said by then). */
+  afterToolStart?: () => Promise<void> | void;
 }
 
 export function scriptedStream(replies: Scripted[], calls: MessageCreateParamsNonStreaming[] = []): StreamFn {
   let i = 0;
-  return async (params, onText, signal) => {
+  return async (params, onText, signal, _onWait, _tools, onToolStart) => {
     calls.push(structuredClone(params));
     const r = replies[i++];
     if (!r) throw new Error("No more scripted replies");
@@ -118,6 +120,13 @@ export function scriptedStream(replies: Scripted[], calls: MessageCreateParamsNo
       onText(r.deltas[d]);
       if (d === 0 && r.afterFirstDelta) await r.afterFirstDelta();
       await new Promise((res) => setTimeout(res, 5));
+    }
+    // Like the real stream: a tool call starts, then its input takes a while to write.
+    for (const b of r.message.content ?? []) {
+      if (b.type !== "tool_use") continue;
+      onToolStart?.(b.name);
+      await new Promise((res) => setTimeout(res, 5));
+      if (r.afterToolStart) await r.afterToolStart();
     }
     if (signal.aborted) throw Object.assign(new Error("aborted"), { name: "APIUserAbortError" });
     return {

@@ -1,7 +1,8 @@
 import type { Config } from "../config";
 import type { CallState, CallStore } from "../store/types";
 import { topicsIn } from "../features/planFlow";
-import { readTestAsk, sayTestDay } from "../features/testDay";
+import { readTestAsk, readTestDay, sayTestDay } from "../features/testDay";
+import { lastAssistantText } from "./toolPick";
 import { todayFor } from "../features/studyPack";
 
 /**
@@ -42,16 +43,35 @@ function plain(text: string): string {
 
 const GRADE_WORDS: Record<string, number> = { eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
 
-/** "Grade 11", "I'm in grade ten", "I'm in matric": the learner's grade, 4 to 12. */
+const GRADE = String.raw`(\d{1,2}|eight|nine|ten|eleven|twelve)`;
+const ORDINAL_WORDS: Record<string, number> = { eighth: 8, ninth: 9, tenth: 10, eleventh: 11, twelfth: 12 };
+
+function gradeNumber(word: string): number | undefined {
+  const n = /^\d+$/.test(word) ? Number(word) : (GRADE_WORDS[word] ?? ORDINAL_WORDS[word]);
+  return n !== undefined && n >= 4 && n <= 12 ? n : undefined;
+}
+
+/**
+ * "Grade 11", "I'm in grade ten", "I'm in matric", "12th grade", and a bare
+ * "Grade 12." said on its own (live test 9: a pause split "I'm in... grade 12"
+ * into two lines). The learner's grade, 4 to 12.
+ */
 export function gradeIn(text: string): number | undefined {
   const line = plain(text);
-  if (/\b(?:i'?m|i am|we'?re|we are) (?:doing |in )?matric\b|\bmatric (?:learner|student|maths)\b/.test(line)) return 12;
-  const m = /\b(?:grade|gr) (\d{1,2}|eight|nine|ten|eleven|twelve)\b/.exec(line);
+  if (/\b(?:i'?m|i am|we'?re|we are) (?:doing |in |a )?matric\b|\bmatric (?:learner|student|maths|this year)\b|^(?:in )?matric$/.test(line)) return 12;
+  // "12th grade", "twelfth grade": always the learner's own way of saying it.
+  const ord = /\b(?:(\d{1,2})(?:st|nd|rd|th)|(eighth|ninth|tenth|eleventh|twelfth)) grade\b/.exec(line);
+  if (ord && /\b(?:i'?m|i am|in|my|doing)\b/.test(line)) return gradeNumber(ord[1] ?? ord[2]);
+  // A line that is only the grade: "Grade 12.", "In grade 12", "Grade twelve, yeah."
+  const bare = new RegExp(String.raw`^(?:(?:yes|yeah|um|uh|so|okay|ok) )*(?:i'?m )?(?:in |a )?(?:grade|gr) ${GRADE}(?:th)?(?: (?:yes|yeah|learner|student))?$`).exec(line);
+  if (bare) return gradeNumber(bare[1]);
+  const m = new RegExp(String.raw`\b(?:grade|gr) ${GRADE}(?:th)?\b`).exec(line);
   if (!m) return undefined;
   // Only the learner's own grade: "a grade 10 question" is about the work.
-  if (!/\b(?:i'?m|i am|in|my|doing|i'?m in|we'?re in)\s+(?:grade|gr)\b/.test(line)) return undefined;
-  const n = /^\d+$/.test(m[1]) ? Number(m[1]) : GRADE_WORDS[m[1]];
-  return n >= 4 && n <= 12 ? n : undefined;
+  const own =
+    /\b(?:i'?m|i am|in|my|doing|we'?re)\s+(?:a\s+)?(?:grade|gr)\b/.test(line) ||
+    new RegExp(String.raw`\b(?:grade|gr) ${GRADE}(?:th)? (?:learner|student|pupil|kid)\b`).test(line);
+  return own ? gradeNumber(m[1]) : undefined;
 }
 
 const NOT_A_NAME = new Set([
@@ -68,8 +88,15 @@ export function nameIn(text: string): string | undefined {
   return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
-/** The facts in one thing the learner said, added to what was already known. */
-export function mergeFacts(known: CallFacts, said: string, today: string): CallFacts {
+// Kopallo just asked which day the test is ("When's your test?"), so a bare "Tomorrow." answers it.
+const ASKED_TEST_DAY = /\b(?:when(?:'s| is| are)?|which day|what day|what date)\b[^?]*\b(?:test|exam|paper)\b|\b(?:test|exam)\b[^?]*\b(?:when|which day|what day)\b/i;
+
+/**
+ * The facts in one thing the learner said, added to what was already known.
+ * `lastReply` is what Kopallo said just before, so an answer like "Tomorrow."
+ * to "When's your test?" counts as the test day.
+ */
+export function mergeFacts(known: CallFacts, said: string, today: string, lastReply = ""): CallFacts {
   const out: CallFacts = { ...known };
   const name = nameIn(said);
   if (name) out.name = name;
@@ -83,6 +110,10 @@ export function mergeFacts(known: CallFacts, said: string, today: string): CallF
   }
   const test = readTestAsk(said, today);
   if (test?.date) out.testDay = test.date;
+  else if (!test && ASKED_TEST_DAY.test(lastReply) && said.trim().split(/\s+/).length <= 8) {
+    const day = readTestDay(said, today);
+    if (day) out.testDay = day;
+  }
   return out;
 }
 
@@ -135,7 +166,7 @@ export function makeFactKeeper(deps: {
     const zone = state.zone ?? deps.cfg.timeZones[deps.cfg.timeZones.length - 1].zone;
     const today = todayFor(nowMs, zone);
     const known = fromRecord(await deps.store.getRecord(factsKey(connectionId), nowSec));
-    const next = said.trim() ? mergeFacts(known, said, today) : known;
+    const next = said.trim() ? mergeFacts(known, said, today, lastAssistantText(state.history)) : known;
     if (factCount(next) !== factCount(known) || JSON.stringify(next) !== JSON.stringify(known)) {
       await deps.store.putRecord(factsKey(connectionId), toRecord(next), nowSec + deps.cfg.maxCallSeconds + 600);
       // Counts only: never the facts themselves.

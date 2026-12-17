@@ -73,7 +73,7 @@ export interface ClaudeBackendOptions {
 export function claudeBackend(c: () => MessagesClient, opts: ClaudeBackendOptions = {}): ClaudeBackend {
   const shape = opts.shape ?? fitThinking;
   return {
-    async stream(params, onText, signal) {
+    async stream(params, onText, signal, onToolStart) {
       const local = new AbortController();
       const onAbort = () => local.abort();
       signal.addEventListener("abort", onAbort, { once: true });
@@ -88,8 +88,11 @@ export function claudeBackend(c: () => MessagesClient, opts: ClaudeBackendOption
       let spoke = false;
       try {
         const stream = c().messages.stream(shape(params), { signal: local.signal });
-        stream.on("streamEvent", () => {
+        stream.on("streamEvent", (event) => {
           if (timer) clearTimeout(timer);
+          if (onToolStart && event.type === "content_block_start" && event.content_block.type === "tool_use") {
+            onToolStart(event.content_block.name);
+          }
         });
         stream.on("text", (delta) => {
           spoke = true;

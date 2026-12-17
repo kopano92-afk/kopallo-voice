@@ -137,6 +137,7 @@ Every reply logs a `turn_timing` line with no words in it:
 | `aiFirstTextMs` | How long the AI took to start answering |
 | `waitMs` | Time spent waiting for an earlier reply to stop |
 | `totalMs`, `rounds` | The whole reply, and how many AI requests it took (tool calls add rounds) |
+| `outcome`, `stoppedBy` | `answered`, or `superseded` when the reply stopped early: `stoppedBy` is `caller_cut_in` (the learner talked over Kopallo, and Twilio stopped the voice) or `more_words` (more of the learner's sentence arrived after a pause). Either way the next reply answers everything they said |
 
 To see the averages: CloudWatch → **Logs Insights** → choose the `/aws/lambda/kopallo-voice` log group → paste this query → **Run query**:
 
@@ -209,7 +210,7 @@ Twilio's own speech-to-text and text-to-speech time comes on top of this, and th
 | `web/KopalloCallButton.tsx` | **Call Kopallo** button for the website (Twilio Voice JS SDK) |
 | `docs/SUBMISSION.md` | Devpost description, demo video script and architecture diagram |
 | `docs/FEATURES.md` | Every live feature, what to say to use it, and what is off or limited |
-| `test/` | 412 tests, including a whole simulated call and a turn on a fake Groq |
+| `test/` | 424 tests, including a whole simulated call and a turn on a fake Groq |
 
 ## Commands
 

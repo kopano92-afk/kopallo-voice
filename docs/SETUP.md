@@ -563,6 +563,8 @@ Search the log group for these words (CloudWatch → **Log groups** → `/aws/la
 | `kopallo_reasked` | AI reply | Kopallo asked much the same question it already asked on this call. Also in `turn_summary` as `reasked` |
 | `call_facts` | learner line with a name, grade, topic or test day | counts only: `facts`, and `name`, `grade`, `testDay` true or false, `topics` a number. What they said is kept for this call only and given to the AI each turn, so it never asks again |
 | `turn_timing` | each AI reply | milliseconds from the learner's words reaching Kopallo: `aiAskedMs` (AI asked), `firstWordsMs` (first words sent to Twilio), plus `aiFirstTextMs` (the AI's own wait), `firstPhraseChars` and `totalMs`. Add about 0.7 s of pause (`TURN_MIN_SILENCE_MS`) before and about 0.1 to 0.3 s of voice after for what the learner feels |
+| `turn_timing` with `outcome` `superseded` | the reply stopped early | `stoppedBy`: `caller_cut_in` (the learner talked over Kopallo) or `more_words` (more of their sentence arrived after a pause); `spokenChars` is how much had gone out. The next reply answers both parts |
+| `waited_for_rest` | a line that stopped mid-sentence ("I'm in...", "so the answer is,") | Kopallo waited 0.6 s for the rest; `more: true` means the rest came and both parts were answered together |
 | `prompt_lang` | learner line | the language Twilio's listener reported for that line |
 
 ## Adding the physics checker

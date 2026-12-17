@@ -1,3 +1,4 @@
+import { looksUnfinished, UNFINISHED_WAIT_MS } from "../features/unfinished";
 import { smsFailure } from "../twilio/sms";
 import type { AppContext } from "../context";
 import { callerKey } from "../callerKey";
@@ -178,6 +179,23 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
       if (await hangUpOnVoicemail(ctx, connectionId, text).catch(() => false)) return { statusCode: 200 };
       const turnId = ctx.newId();
       if (!(await store.enqueue(connectionId, text, turnId))) return { statusCode: 200 };
+      // The learner's name, grade, topics and test day, from every line, before any
+      // code path answers it (live test 9: "I'm writing maths tomorrow" was answered
+      // in code and the test day was never kept).
+      if (call && ctx.turn.keepFacts) {
+        await ctx.turn
+          .keepFacts(connectionId, call, text)
+          .catch((err) => ctx.turn.log("call_facts_failed", { connectionId, error: err instanceof Error ? err.name : "unknown" }));
+      }
+      // Half a sentence ("I'm in... um"): wait a moment for the rest, which then answers both together.
+      if (looksUnfinished(text)) {
+        await ctx.turn.sleep(UNFINISHED_WAIT_MS);
+        if (!(await store.isActive(connectionId, turnId))) {
+          ctx.turn.log("waited_for_rest", { connectionId, more: true });
+          return { statusCode: 200 };
+        }
+        ctx.turn.log("waited_for_rest", { connectionId, more: false });
+      }
       // Goodbye, "give me 5 minutes" and "give me 10 questions" are handled in
       // code first, so they work even when every AI is busy (live test 3).
       let flow: Awaited<ReturnType<typeof runFlow>> = { kind: "none" };
