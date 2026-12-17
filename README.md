@@ -33,6 +33,7 @@ Caller ──phone or browser──▶ Twilio ──POST /voice──▶ Lambda 
 - **Memory, with a yes**: Kopallo can keep up to three short maths notes about a learner's mistakes for 30 days and open their next call with a warm-up on one. "Forget me" deletes everything at once.
 - **Recap text or study pack, with a yes**: when the call ends, Kopallo texts the mistake to watch and one practice question. If the learner has a test coming, it offers a study pack instead and builds it during the call, saying so out loud: a day-by-day plan up to the test, a practice sheet of questions like the ones they got wrong with the answers, and a reminder text at 18:00 the evening before. The dates are worked out by code, not the AI, and every practice answer is checked with the maths checker first: an answer that doesn't check out is left off the sheet. Texting STOP cancels the reminder.
 - **Daily reminder texts and a calendar, with a yes**: with the study pack, the learner can pick a time between 07:00 and 20:00 and get one short text each plan day saying what to practise, ending with the night before the test. Only one text is ever scheduled at a time, at most two a day, and replying STOP, asking on a call, saying "forget me" or pressing the stop button on the plan page ends them. Learners with internet also get a private link (an unguessable token, no login, no name or number on the page) that shows the plan and adds it to their phone calendar: one .ics file for iPhone and Samsung, or one Google Calendar link per day.
+- **Study PDFs, with a yes**: Kopallo makes a PDF of short notes, a worked example and practice questions with a memo, on a topic the learner picks, and texts a private link to it (an unguessable token, only its hash stored, no name or number in the link or the PDF). Every answer is checked by the maths checker; for calculus, code makes the questions and checks them with mathjs. The learner can refine it (more on one part, harder, easier, fewer questions), and each refine is a new PDF. The link works for `MEMORY_DAYS` days, and "forget me" deletes it. It's drawn with pdf-lib, which is plain JavaScript with no native parts, uses the PDF's built-in fonts and keeps each file small.
 - **Past papers, honestly**: ask for past papers and Kopallo finds real Grade 12 calculus questions from the November 2023 and 2024 national Paper 1, by topic (rules, first principles, tangents, cubics, optimisation, rates), with each question's marks and the common mistake from the chief markers' public reports. It says the paper and question number aloud and checks the learner's working, but it never copies or invents the question: the learner reads it from their paper, or Kopallo texts the official link. Term tests are set by schools and provinces, so it says so rather than pretending. Extra practice in the same style is labelled as Kopallo's own, and its answers are checked with mathjs before use.
 - **Text a photo, then call**: a photo texted to the number before a call waits 30 minutes for that call. When the learner rings (or texts "call me now"), Kopallo reads the photo straight away and talks it through.
 - **Work you can hear**: like a receptionist typing while you talk, Kopallo says what it's doing as it does it ("I'm writing that in your study log now", "I'm booking that now") and only says it's done once the tool has done it. If the model goes straight to a tool without a word, Kopallo fills the gap with a short line such as "One moment, I'm filing your report." The words go out before the tool runs.
@@ -181,10 +182,13 @@ Twilio's own speech-to-text and text-to-speech time comes on top of this, and th
 | `src/ai/chain.ts` | Tries each route, skips resting or capped ones, never restarts after words are spoken |
 | `src/ai/openaiCompat.ts` | Talks to Groq, Cerebras and OpenRouter: converts requests, streams replies and tool calls, reads JSON |
 | `src/tutor/toolPick.ts` | Picks the tools a turn needs from the learner's words, to keep each request small |
-| `src/features/flow.ts` | Goodbye, "give me time" with call-back, and practice questions, done by code without the AI |
+| `src/features/flow.ts` | Goodbye, "give me time" with call-back, practice questions and the study pack offer when a test is mentioned, done by code without the AI |
+| `src/features/calculus.ts` | Makes calculus practice questions and checks calculus answers with mathjs |
+| `src/features/testDay.ts` | Reads "I have a test next Tuesday" into a date |
+| `src/features/studyPdf.ts`, `src/http/studyPdf.ts` | Study PDFs: checking, saving, drawing, and the private `/s/` link |
 | `src/tutor/claude.ts` | Optional Bedrock route (uses the Lambda's IAM role, no keys) |
 | `src/store/` | DynamoDB call state with turn locking |
-| `src/http/` | `/voice`, `/sms`, `/connect-action`, `/callback-answer`, `/token`, `/photo`, `/reports` |
+| `src/http/` | `/voice`, `/sms`, `/connect-action`, `/callback-answer`, `/token`, `/photo`, `/reports`, `/p/` (plan page), `/s/` (study PDF) |
 | `src/twilio/photoWay.ts` | Which photo route a call has (text, website or none) and the greeting for it |
 | `src/jobs/photo.ts` | Runs background jobs: reading a photo, a callback that is due, and a quiet-line check |
 | `src/features/quiet.ts` | What Kopallo does when the line goes quiet: one check-in, then goodbye |
@@ -205,7 +209,7 @@ Twilio's own speech-to-text and text-to-speech time comes on top of this, and th
 | `web/KopalloCallButton.tsx` | **Call Kopallo** button for the website (Twilio Voice JS SDK) |
 | `docs/SUBMISSION.md` | Devpost description, demo video script and architecture diagram |
 | `docs/FEATURES.md` | Every live feature, what to say to use it, and what is off or limited |
-| `test/` | 277 tests, including a whole simulated call and a turn on a fake Groq |
+| `test/` | 367 tests, including a whole simulated call and a turn on a fake Groq |
 
 ## Commands
 

@@ -100,7 +100,10 @@ export async function firstNote(cfg: Config, store: CallStore, now: number, p: C
 
     if (cfg.recapFrom && reachable(p.learner, cfg.recapCountries)) {
       say(
-        `near the end you may offer once to text a short recap, and use text_recap only after a clear yes. If they have a test coming, offer it as a study pack instead: "want me to text you a plan up to your test and a few practice questions with answers${callbacksOn(cfg) ? ", and a short reminder text each day at a time you pick" : ""}?". If they have internet, also offer a link that adds the plan to their phone calendar. Then give test_date, topics, and practice questions like the ones they got wrong, each with its answer${callbacksOn(cfg) ? "; daily_texts true and daily_time (the time they picked) if they want the daily texts" : ""}; calendar true and daily_time if they want the calendar link.`,
+        `near the end you may offer once to text a short recap, and use text_recap only after a clear yes. If they have a test coming, offer it as a study pack instead: "want me to text you a plan up to your test and a few practice questions with answers${callbacksOn(cfg) ? ", and a short reminder text each day at a time you pick" : ""}?". If they have internet, also offer a link that adds the plan to their phone calendar. Then give test_date, topics, and practice questions like the ones they got wrong, each with its answer${callbacksOn(cfg) ? "; daily_texts true and daily_time (the time they picked) if they want the daily texts" : ""}; calendar true and daily_time if they want the calendar link. Texts and links reach their phone during or after the call, so never say you can't send a link or a PDF.`,
+      );
+      say(
+        `you can also make a study PDF with study_pdf: key points, one worked example and practice with a memo, texted as a private link that works for ${Math.max(1, cfg.memoryDays)} days. Offer it when they want study material or notes on a topic. For calculus give make (derivatives, first_principles, tangents, stationary_points, optimisation or mixed) and Kopallo writes and checks the questions; you write the notes and example. They can refine it as often as they like: "harder", "easier", "fewer questions" (count), or a narrower focus each make a new PDF.`,
       );
     } else {
       say("texting a recap is not available on this call.");
@@ -122,7 +125,7 @@ export async function firstNote(cfg: Config, store: CallStore, now: number, p: C
     "if the learner asks for past papers or exam practice, use past_paper with their topic, grade and term. It has real Grade 12 calculus questions from the November 2023 and 2024 Paper 1, with the markers' tips. Name the paper and question number aloud, never make up a past-paper question, and say honestly when there's no paper for their grade, topic or term.",
   );
   say(
-    `if they ask for practice questions, like "give me 10 questions on solving for x", write them with their answers and use practice_questions, which checks every answer first.${phone && cfg.recapFrom && reachable(p.learner, cfg.recapCountries) ? " One or two are read aloud; more are texted after they say yes to the number." : " Read them aloud one at a time."} Never say an answer before they try.`,
+    `if they ask for practice questions, like "give me 10 questions on solving for x", write them with their answers and use practice_questions, which checks every answer first. For calculus, give make instead of questions and Kopallo makes checked ones.${phone && cfg.recapFrom && reachable(p.learner, cfg.recapCountries) ? " One or two are read aloud; more are texted after they say yes to the number." : " Read them aloud one at a time."} Never say an answer before they try.`,
   );
   notes.push(languageNote(cfg));
   say(helpLinesNote(p.learner));

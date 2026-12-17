@@ -4,6 +4,7 @@ import { handleConnectAction } from "./http/connectAction";
 import { notFound, type HttpEvent, type HttpResult } from "./http/common";
 import { handlePhoto } from "./http/photo";
 import { handlePlan } from "./http/plan";
+import { handleStudyPdf } from "./http/studyPdf";
 import { handleReports } from "./http/reports";
 import { handleSms } from "./http/sms";
 import { handleToken } from "./http/token";
@@ -47,6 +48,7 @@ async function routeHttp(event: HttpEvent): Promise<HttpResult> {
   if (path === "/photo") return handlePhoto(appContext(), event);
   if (path === "/reports" || path.startsWith("/reports/")) return handleReports(appContext(), event);
   if (path.startsWith("/p/")) return handlePlan(appContext(), event);
+  if (path.startsWith("/s/")) return handleStudyPdf(appContext(), event);
   if (method !== "POST") return notFound();
   switch (path) {
     case "/voice":

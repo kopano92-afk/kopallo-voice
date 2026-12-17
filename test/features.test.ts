@@ -216,6 +216,7 @@ describe("tutor tools", () => {
       "set_timer",
       "practice_questions",
       "past_paper",
+      "study_pdf",
       "check_report",
     ]);
   });

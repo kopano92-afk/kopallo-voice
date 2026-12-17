@@ -144,6 +144,7 @@ const WORKING_WORDS: Record<string, string> = {
   past_paper: "Let me find those past paper questions.",
   set_timer: "Sure. ",
   practice_questions: "Let me write and check those questions.",
+  study_pdf: "I'm making your study PDF now.",
 };
 
 /**
@@ -156,6 +157,7 @@ function extraToolsFor(userText: string): string[] {
   if (/the learner asked for \d+ practice questions?/i.test(userText)) out.push("practice_questions");
   if (/Kopallo asked whether to text the \d+ practice questions/i.test(userText)) out.push("practice_questions");
   if (/Kopallo can call back within|book a call for later/i.test(userText)) out.push("book_callback", "set_timer");
+  if (/the learner said yes to the study pack/i.test(userText)) out.push("text_recap");
   return out;
 }
 

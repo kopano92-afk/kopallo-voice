@@ -11,9 +11,25 @@ import { zoneLabel } from "./words";
 import { LANGUAGE_TIPS, choices, findLanguage, languageName } from "./languages";
 import { sendSwitch } from "./languageSwitch";
 import { teachBack } from "./teachBack";
-import { bookReminder, bookTexts, cancelReminder, checkedPractice, dailyTexts, packBody, planEvents, readPackInput, reminderBody, reminderTime, todayFor } from "./studyPack";
+import { MAX_PRACTICE as MAX_PACK_PRACTICE, bookReminder, bookTexts, cancelReminder, checkedPractice, dailyTexts, packBody, planEvents, readPackInput, reminderBody, reminderTime, todayFor } from "./studyPack";
 import { createPlanLink, deletePlan } from "./planPage";
 import { findPastPapers, paperLinkText, pastPaperWords, termOf } from "./pastPapers";
+import {
+  MAX_PACKS_PER_DAY,
+  MIN_PDF_QUESTIONS,
+  buildPack,
+  forgetPacks,
+  keepDays,
+  lastPack,
+  nextVersion,
+  packText,
+  readPdfInput,
+  restorePendingLink,
+  savePack,
+  takePendingLink,
+} from "./studyPdf";
+import { dayKey, endOfDayPlus } from "../callerKey";
+import { CALCULUS_KINDS, CALCULUS_NAMES, calculusKindIn, makeCalculus, type CalcLevel, type CalculusKind } from "./calculus";
 import { MAX_TIMER_SECONDS, MIN_TIMER_SECONDS, sayLength, setTimer } from "./timer";
 import { MAX_CHECK_BACK_MINUTES, MIN_CHECK_BACK_MINUTES, bookCheckBack } from "./checkBack";
 import {
@@ -49,6 +65,7 @@ export const TEACH_BACK_TOOL = "teach_back";
 export const PAST_PAPER_TOOL = "past_paper";
 export const TIMER_TOOL = "set_timer";
 export const PRACTICE_TOOL = "practice_questions";
+export const PDF_TOOL = "study_pdf";
 
 /** Kept with a booked callback, so the callback can open where the learner left off. */
 export { topicKey } from "./callbacks";
@@ -213,7 +230,7 @@ export const FEATURE_TOOLS: Tool[] = [
   },
   {
     name: PRACTICE_TOOL,
-    description: "Checks your practice questions, then reads or texts them; answers true gives answers.",
+    description: "Checks your practice questions, then reads or texts them; answers true gives answers. For calculus use make.",
     input_schema: {
       type: "object",
       properties: {
@@ -223,6 +240,8 @@ export const FEATURE_TOOLS: Tool[] = [
           maxItems: 10,
           items: { type: "object", properties: { q: { type: "string" }, a: { type: "string" } } },
         },
+        make: { type: "string", enum: CALCULUS_KINDS },
+        count: { type: "integer" },
         number_ok: { type: "boolean" },
         answers: { type: "boolean" },
       },
@@ -242,6 +261,34 @@ export const FEATURE_TOOLS: Tool[] = [
         text_link: { type: "boolean", description: "True, once they ask, to text the paper." },
       },
       required: ["topic"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: PDF_TOOL,
+    description:
+      "Makes a study PDF (notes, worked example, practice with memo) and texts its private link. Each refine makes a new PDF.",
+    input_schema: {
+      type: "object",
+      properties: {
+        topic: { type: "string" },
+        focus: { type: "string" },
+        grade: { type: "integer" },
+        level: { type: "string", enum: ["easier", "standard", "harder"] },
+        notes: { type: "array", items: { type: "string" } },
+        example: {
+          type: "object",
+          properties: { question: { type: "string" }, steps: { type: "array", items: { type: "string" } }, answer: { type: "string" } },
+        },
+        questions: {
+          type: "array",
+          items: { type: "object", properties: { q: { type: "string" }, a: { type: "string" } }, required: ["q", "a"] },
+        },
+        make: { type: "string", enum: CALCULUS_KINDS },
+        count: { type: "integer" },
+        number_ok: { type: "boolean" },
+      },
+      required: [],
       additionalProperties: false,
     },
   },
@@ -388,6 +435,7 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
         await store.deleteRecord(practiceKey(state.callerKey));
         await cancelReminder(deps, state.callerKey);
         await deletePlan(deps, state.callerKey);
+        await forgetPacks(deps, state.callerKey);
         deps.log("learner_forgotten", { connectionId });
         return { content: "Done. Kopallo no longer keeps any notes or callbacks for this learner. Confirm that to them." };
       }
@@ -411,7 +459,15 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
         const today = todayFor(deps.now(), zone);
         const pack = readPackInput(input as Record<string, unknown>, today, { first: cfg.callbackFirstHour, last: cfg.callbackLastHour });
         if (typeof pack === "string") return { content: `INVALID_INPUT: ${pack}.`, isError: true };
-        const { kept, dropped } = checkedPractice(pack.practice);
+        const checked = checkedPractice(pack.practice);
+        const { dropped } = checked;
+        let kept = checked.kept;
+        // A calculus test gets Kopallo's own checked calculus questions (live test 6: the AI's were all dropped).
+        const calcKind = calculusKindIn(pack.topics.join(" "));
+        if (calcKind && kept.length < MAX_PACK_PRACTICE) {
+          const have = new Set(kept.map((k) => k.question));
+          kept = kept.concat(makeCalculus(calcKind, MAX_PACK_PRACTICE - kept.length, "standard").filter((k) => !have.has(k.question)));
+        }
         if (pack.practice.length > 0 && kept.length === 0) {
           return {
             content: "INVALID_INPUT: none of the practice answers checked out with the maths checker. Fix the answers (or write each question as maths, like Factorise x^2+7x+12) and call again.",
@@ -661,7 +717,20 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
         // A set already made, waiting for the learner's yes to the number.
         let set: PracticeSet | null = null;
         let droppedWords = "";
-        if (field(input, "questions") === undefined) {
+        const make = field(input, "make");
+        if (CALCULUS_KINDS.includes(make as CalculusKind) && field(input, "questions") === undefined) {
+          // Kopallo makes calculus questions itself: the checker can't trust the AI's calculus answers.
+          const c = field(input, "count");
+          const count = typeof c === "number" && Number.isInteger(c) ? Math.min(10, Math.max(1, c)) : 5;
+          const lv = field(input, "level");
+          const level: CalcLevel = lv === "easier" || lv === "harder" ? lv : "standard";
+          const kind = make as CalculusKind;
+          const items = makeCalculus(kind, count, level);
+          if (items.length === 0) return { content: "Kopallo couldn't make those questions just now. Make a few yourself instead.", isError: true };
+          set = { id: deps.newId(), topic: CALCULUS_NAMES[kind], items, at: now, texted: false };
+          await saveSet(store, owner, set);
+          deps.log("practice_set_made", { questions: items.length, dropped: 0, made: kind });
+        } else if (field(input, "questions") === undefined) {
           set = await readSet(store, owner, now);
           if (!set || set.texted || field(input, "number_ok") !== true) {
             return { content: 'INVALID_INPUT: give topic and questions, up to 10, each {"q": question, "a": its answer}.', isError: true };
@@ -702,6 +771,87 @@ export function makeToolRunner(deps: CallbackDeps): ToolRunner {
         deps.log("practice_texted", { questions: n });
         return {
           content: `Texted ${n} questions, without the answers. Tell them, and that the text may come from a different number than the one they called. Don't read the answers.${marking}${offer(n)}`,
+        };
+      }
+      case PDF_TOOL: {
+        if (!onPhone(state) || !state.callerKey) {
+          return { content: "Study PDFs come as a texted link, so they work on phone calls only. Tell the learner, and offer practice questions here instead.", isError: true };
+        }
+        const now = deps.now();
+        const owner = state.callerKey;
+        const learner = learnerOf(state);
+        const canText = Boolean(cfg.recapFrom && learner && reachable(learner, cfg.recapCountries));
+        if (!canText) return { content: "Texting isn't available for this number, so a study PDF can't reach the learner. Offer practice questions on the call instead.", isError: true };
+        const days = keepDays(cfg);
+        const textLink = async (p: { link: string; topic: string; questions: number }): Promise<ToolAnswer> => {
+          if (!(await countPracticeText(store, connectionId, owner, now))) {
+            await restorePendingLink(deps, owner, p);
+            return { content: "Not texted: Kopallo has texted the most for now. Say they can ask again later on this call or tomorrow." };
+          }
+          try {
+            await deps.ports.sendSms(learner as string, cfg.recapFrom as string, packText(p.topic, p.link, days));
+          } catch (err) {
+            deps.log("pdf_link_failed", smsFailure(err));
+            if (optedOut(err)) return { content: "Not texted: they've replied STOP to Kopallo texts, so nothing can be texted. Tell them kindly." };
+            await restorePendingLink(deps, owner, p);
+            return { content: "Not texted: the text didn't send just now. Say sorry and offer to try again in a minute." };
+          }
+          deps.log("pdf_link_texted", { questions: p.questions });
+          return {
+            content: `Texted the private link to the ${p.topic} PDF (${p.questions} questions, memo on the last page). It works for ${days} days and may come from a different number. Tell them, and that they can ask for it harder, easier, shorter or focused on one part.`,
+          };
+        };
+
+        if (field(input, "questions") === undefined && field(input, "make") === undefined) {
+          if (field(input, "number_ok") !== true) return { content: "INVALID_INPUT: give topic, notes, example and questions (or make, for calculus) to make a PDF.", isError: true };
+          const waiting = await takePendingLink(deps, owner);
+          if (!waiting) return { content: "There's no PDF waiting to be texted. Make one first.", isError: true };
+          return textLink(waiting);
+        }
+
+        const req = readPdfInput(input as Record<string, unknown>);
+        if (typeof req === "string") return { content: `INVALID_INPUT: ${req}.`, isError: true };
+        const built = buildPack(req, 1, now, 0);
+        if (!built.pack) {
+          return {
+            content: `INVALID_INPUT: only ${req.questions.length - built.dropped} of the questions checked out with the maths checker, and a PDF needs at least ${MIN_PDF_QUESTIONS}. Write each one as maths the checker can test: "Solve ...", "Simplify/Expand/Factorise ...", "Calculate ...", or "Differentiate f(x) = ...", with the exact answer. For a word problem, ask for the maths step, like "Solve 6 - 2x = 0".`,
+            isError: true,
+          };
+        }
+        if (!(await store.countWithin(`pdfmade#${owner}#${dayKey(now)}`, MAX_PACKS_PER_DAY, endOfDayPlus(now)))) {
+          return { content: `Kopallo has made the most study PDFs for today (${MAX_PACKS_PER_DAY}). Tell the learner they can ask again tomorrow, and offer practice questions now.` };
+        }
+        const last = await lastPack(deps, owner);
+        const version = nextVersion(last, req.topic);
+        const pack = { ...built.pack, version, keepUntil: Math.floor(now / 1000) + days * 86400 };
+        const link = await savePack(deps, owner, pack);
+        deps.log("pack_made", {
+          topic: pack.topic,
+          questions: pack.questions.length,
+          dropped: built.dropped,
+          version,
+          level: pack.level,
+          notes: pack.notes.length,
+          example: Boolean(pack.example),
+          papers: pack.papers.length,
+        });
+        if (cfg.memoryDays > 0) {
+          await addLogEntry(cfg, store, owner, `Study PDF: ${pack.topic}`, `${pack.questions.length} questions, ${pack.level}, pack ${version}`, now, zoneOf(state));
+        }
+        const left = [
+          built.dropped > 0 ? `${built.dropped} question${built.dropped === 1 ? "" : "s"} didn't check out and were left off.` : "",
+          built.exampleDropped ? "The worked example didn't check out, so it was left off." : "",
+        ].filter(Boolean).join(" ");
+        const before =
+          last && version > 1 ? ` It replaces pack ${last.version} (${last.level}, ${last.questions} questions${last.focus ? `, focus ${last.focus}` : ""}); that link still works.` : "";
+        const made = `Made pack ${version}: ${pack.topic}${pack.focus ? ` (${pack.focus})` : ""}, ${pack.level}, ${pack.questions.length} checked questions, memo on the last page${pack.papers.length ? `, and ${pack.papers.length} real past-paper questions to try` : ""}.${before}${left ? ` ${left}` : ""}`;
+        if (field(input, "number_ok") === true) {
+          const waiting = await takePendingLink(deps, owner);
+          return textLink(waiting ?? { link, topic: pack.topic, questions: pack.questions.length });
+        }
+        const digits = lastDigits(learner as string).split("").join(" ");
+        return {
+          content: `${made} Ask: "Shall I text the link to this phone, the number ending in ${digits}?" After a yes, call study_pdf with only number_ok true. Don't read the questions aloud.`,
         };
       }
       case LANGUAGE_TOOL: {

@@ -28,6 +28,10 @@ import type { PracticeItem } from "./studyPack";
 import { callbacksOn, lineFor, reachable } from "./reach";
 import { readLanguage } from "./languageSwitch";
 import { smsFailure } from "../twilio/sms";
+import { CALCULUS_NAMES, calculusKindIn, makeCalculus, type CalculusKind } from "./calculus";
+import { readTestAsk, sayTestDay, type TestAsk } from "./testDay";
+import { todayFor } from "./studyPack";
+import { daysBetween } from "./localTime";
 
 /**
  * The parts of a call that must work even when every AI is busy.
@@ -45,7 +49,9 @@ import { smsFailure } from "../twilio/sms";
  *     quiet timer when it can't call back. "Call me back in 5 minutes" books
  *     it straight away. The learner's yes or no is read here too;
  *   - "give me 10 questions on solving for x": for the topics Kopallo can
- *     make itself (linear equations, factorising, quadratic equations) it
+ *     make itself (linear equations, factorising, quadratic equations, and
+ *     calculus: derivatives, first principles, tangents, turning points,
+ *     optimisation) it
  *     makes and checks the questions, then asks whether to text them to the
  *     number they're on or read them out. Other topics go to the AI with a
  *     strict note to use the practice tool.
@@ -70,8 +76,10 @@ export type FlowResult =
 
 /** What Kopallo offered on this call and is waiting for a yes or no to. */
 export interface Offer {
-  kind: "checkback" | "text";
+  kind: "checkback" | "text" | "pack";
   minutes: number;
+  /** For a study pack: the test's day (YYYY-MM-DD), or "" when they gave none. */
+  date?: string;
   /** How many unclear answers it has had. It's asked about once more, then dropped. */
   unclear?: number;
 }
@@ -173,7 +181,7 @@ export function readTimeAsk(text: string): TimeAsk | null {
 }
 
 /** Topics Kopallo makes questions for itself, without the AI. */
-export type BuiltInTopic = "linear" | "factorise" | "quadratic";
+export type BuiltInTopic = "linear" | "factorise" | "quadratic" | CalculusKind;
 
 const PRACTICE_ASK =
   /\b(?:give|send|make|want|need|get|have|do|set|write)\b.*\b(?:questions?|practice|exercises?|problems|sums)\b|\b(?:test|quiz) me\b|\bpractice (?:questions?|problems)\b/;
@@ -201,7 +209,10 @@ export function readPracticeAsk(text: string): PracticeAsk | null {
     }
   }
   const count = Math.min(MAX_SET, Math.max(1, asked ?? (/\bquestion\b/.test(line) && !/\bquestions\b/.test(line) ? 1 : 5)));
-  const topic: BuiltInTopic | null = /\bfactori[sz]|\bfactors?\b/.test(line)
+  const calculus = calculusKindIn(line);
+  const topic: BuiltInTopic | null = calculus
+    ? calculus
+    : /\bfactori[sz]|\bfactors?\b/.test(line)
     ? "factorise"
     : /\bquadratic/.test(line)
       ? "quadratic"
@@ -308,10 +319,14 @@ export const TOPIC_NAMES: Record<BuiltInTopic, string> = {
   linear: "solving for x",
   factorise: "factorising",
   quadratic: "quadratic equations",
+  ...CALCULUS_NAMES,
 };
+
+const isCalculus = (t: BuiltInTopic): t is CalculusKind => t in CALCULUS_NAMES;
 
 /** `count` different questions on `topic`, each checked by the maths checker. */
 export function makeQuestions(topic: BuiltInTopic, count: number, rand: () => number = Math.random): PracticeItem[] {
+  if (isCalculus(topic)) return makeCalculus(topic, count, "standard", rand);
   const make = topic === "linear" ? linear : topic === "factorise" ? factorise : quadratic;
   const seen = new Set<string>();
   const out: PracticeItem[] = [];
@@ -403,16 +418,21 @@ async function say(ctx: AppContext, connectionId: string, turnId: string, line: 
 }
 
 async function putOffer(ctx: AppContext, connectionId: string, offer: Offer): Promise<void> {
-  await ctx.store.putRecord(offerKey(connectionId), { kind: offer.kind, minutes: offer.minutes, unclear: offer.unclear ?? 0 }, Math.floor(ctx.turn.now() / 1000) + OFFER_SECONDS);
+  await ctx.store.putRecord(
+    offerKey(connectionId),
+    { kind: offer.kind, minutes: offer.minutes, unclear: offer.unclear ?? 0, date: offer.date ?? "" },
+    Math.floor(ctx.turn.now() / 1000) + OFFER_SECONDS,
+  );
 }
 
 async function takeOffer(ctx: AppContext, connectionId: string): Promise<Offer | null> {
   const rec = await ctx.store.getRecord(offerKey(connectionId), Math.floor(ctx.turn.now() / 1000));
   if (!rec) return null;
-  const kind = rec.kind === "checkback" || rec.kind === "text" ? rec.kind : null;
+  const kind = rec.kind === "checkback" || rec.kind === "text" || rec.kind === "pack" ? rec.kind : null;
   const minutes = typeof rec.minutes === "number" ? rec.minutes : 0;
   const unclear = typeof rec.unclear === "number" ? rec.unclear : 0;
-  return kind ? { kind, minutes, unclear } : null;
+  const date = typeof rec.date === "string" ? rec.date : "";
+  return kind ? { kind, minutes, unclear, date } : null;
 }
 
 async function dropOffer(ctx: AppContext, connectionId: string): Promise<void> {
@@ -513,6 +533,7 @@ async function textSet(ctx: AppContext, connectionId: string, turnId: string, ca
 /** The learner answered an offer Kopallo made. */
 async function answerOffer(ctx: AppContext, connectionId: string, turnId: string, call: CallState, reach: Reach, lang: FlowLang, offer: Offer, answer: "yes" | "no"): Promise<FlowResult> {
   ctx.turn.log("flow_offer_answer", { connectionId, kind: offer.kind, answer });
+  if (offer.kind === "pack") return { kind: "note", note: packAnswerNote(offer.date || null, answer) };
   if (offer.kind === "checkback") {
     if (answer === "yes" && reach.canCallBack && call.callerKey) return bookAndSay(ctx, connectionId, turnId, call, reach, lang, offer.minutes);
     return startTimer(ctx, connectionId, turnId, lang, offer.minutes * 60);
@@ -577,6 +598,36 @@ async function askForPractice(ctx: AppContext, connectionId: string, turnId: str
   );
 }
 
+export const packOfferedKey = (connectionId: string) => `packoffer#${connectionId}`;
+
+/** The study pack offer, said in code the first time a learner mentions a test coming. */
+export function packOfferLine(dayWords: string): string {
+  return `Good luck for your test${dayWords}! Want me to text you a study plan up to then, with checked practice questions? I can add a daily reminder text and a calendar link too.`;
+}
+
+/** What the AI is told once the learner answers the study pack offer. */
+export function packAnswerNote(date: string | null, answer: "yes" | "no"): string {
+  if (answer === "no") return `${HEAD} the learner said no to the study pack text. Say that's fine, and help with whatever they'd like to practise.)`;
+  const when = date ? `test_date ${date}` : "no test_date (they gave no day)";
+  return `${HEAD} the learner said yes to the study pack. If you don't know yet which topics the test covers, ask that one short question first. Then call text_recap with ${when}, the topics, a mistake and practice_question (from this call, or a first step on the topic), and calendar true. Ask once whether they'd like a daily reminder text, and at what time; if yes, add daily_texts true and daily_time. For calculus topics Kopallo adds its own checked calculus questions. Everything is texted to their phone, with the private plan link, so never say you can't send a link.)`;
+}
+
+async function offerPack(ctx: AppContext, connectionId: string, turnId: string, lang: FlowLang, today: string, test: TestAsk): Promise<FlowResult> {
+  // Once a call: after that, the AI carries on with it.
+  const nowSec = Math.floor(ctx.turn.now() / 1000);
+  if (!(await ctx.store.countWithin(packOfferedKey(connectionId), 1, nowSec + 3 * 3600))) return { kind: "none" };
+  await putOffer(ctx, connectionId, { kind: "pack", minutes: 0, date: test.date ?? "" });
+  ctx.turn.log("flow_offer", { connectionId, kind: "pack", days: test.date ? daysBetween(today, test.date) : 0 });
+  const dayWords = sayTestDay(today, test.date);
+  if (lang !== "en") {
+    return {
+      kind: "note",
+      note: `${HEAD} the learner has a test${test.date ? ` on ${test.date}` : " coming"}. In ${LANG_NAME[lang]}, wish them luck in a few words and ask only this: would they like Kopallo to text them a study plan up to the test, with checked practice questions, and a daily reminder text and calendar link if they want? Ask nothing else.)`,
+    };
+  }
+  return say(ctx, connectionId, turnId, packOfferLine(dayWords), "watch");
+}
+
 function flowLang(code: string): FlowLang {
   return code.startsWith("zu") ? "zu" : code.startsWith("af") ? "af" : "en";
 }
@@ -627,6 +678,11 @@ export async function runFlow(ctx: AppContext, connectionId: string, turnId: str
 
   const practice = readPracticeAsk(text);
   if (practice) return askForPractice(ctx, connectionId, turnId, call, reach, lang, practice);
+
+  const zone = call.zone ?? ctx.cfg.timeZones[ctx.cfg.timeZones.length - 1].zone;
+  const today = todayFor(ctx.turn.now(), zone);
+  const test = readTestAsk(text, today);
+  if (test && reach.canText) return offerPack(ctx, connectionId, turnId, lang, today, test);
 
   return unclearNote ? { kind: "note", note: unclearNote } : { kind: "none" };
 }

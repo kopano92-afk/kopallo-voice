@@ -1,4 +1,5 @@
 import type { CallStore } from "../store/types";
+import { checkCalculus } from "./calculus";
 import type { Config } from "../config";
 import { checkSteps } from "../shared/verify/engine";
 import { seal, unseal } from "../crypto/seal";
@@ -141,10 +142,12 @@ export function mathsOf(question: string): string {
 export function checkedPractice(items: PracticeItem[]): { kept: PracticeItem[]; dropped: number } {
   const kept: PracticeItem[] = [];
   for (const item of items) {
+    // Calculus (derivatives, tangents, turning points, optimisation) has its own checker.
+    const calc = checkCalculus(item);
     const maths = mathsOf(item.question);
     let ok = false;
     try {
-      ok = maths.length > 0 && checkSteps([maths, item.answer]).allVerified;
+      ok = calc ?? (maths.length > 0 && checkSteps([maths, item.answer]).allVerified);
     } catch {
       ok = false;
     }

@@ -511,6 +511,12 @@ Search the log group for these words (CloudWatch → **Log groups** → `/aws/la
 | `flow_practice_ask`, `flow_offer_heard`, `practice_texted` | practice questions | the questions made, how the learner's answer to "text or read?" was read (`yes`, `no` or `unclear`), and whether they were texted |
 | `sms_sent`, `sms_failed` | text to Twilio | every text Kopallo asks Twilio to send: `sid` and `status` when Twilio took it, or the `code` when it refused (only the country code of the number, like `+27`) |
 | `step_check` | learner line with maths | `checked` and `wrong`: how many spoken steps Kopallo's checker compared with the problem, and how many were wrong (also in `turn_summary` as `stepsChecked` and `stepsWrong`) |
+| `flow_offer` with `kind: "pack"` | "I have a test next Tuesday" | Kopallo offered the study pack by code; `days` is how many days until the test (0 when no day was said) |
+| `study_pack_saved` | study pack | `days`, `topics`, `practice` (checked questions kept, calculus ones made by code included) and `dropped` |
+| `practice_set_made` | practice questions from the AI | `made` names the calculus kind when code made them |
+| `pack_made` | study PDF | `topic`, `questions`, `dropped`, `version` (2 and up for a refine), `level`, `notes`, `example`, `papers` |
+| `pdf_link_texted`, `pdf_link_failed` | study PDF link | the link went by text, or Twilio's error `code` |
+| `pdf_opened` | someone opened a study PDF link | `questions`, `version` and `bytes` (no address or token) |
 | `prompt_lang` | learner line | the language Twilio's listener reported for that line |
 
 ## Adding the physics checker

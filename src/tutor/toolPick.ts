@@ -6,7 +6,7 @@ import type { MessageParam } from "@anthropic-ai/sdk/resources/messages";
  *
  * Every tool's description is sent with every request, and the free AI
  * tiers count those tokens against a small per-minute limit (Groq's free
- * models allow about 8,000 tokens a minute). Sending all fifteen tools made
+ * models allow about 8,000 tokens a minute). Sending all the tools made
  * each request about 3,300 tokens before the conversation, so two or three
  * requests used up a model's minute, and the third request of a turn was
  * refused (live test 3: rate-limited on nearly every turn).
@@ -25,14 +25,15 @@ const PICK: [string, RegExp][] = [
   ["add_to_study_log", /\bstudy log\b|\blog\b|\bkeep (?:a |that |it )?(?:note|record)|\bsave\b|\brecord\b/],
   ["read_study_log", /\bstudy log\b|\blog\b|\bworked on\b|\blast time\b|\bprogress\b|\bwhat (?:have|did) (?:i|we)\b/],
   ["forget_me", /\bforget\b|\bdelete\b|\berase\b|\bremove my\b/],
-  ["text_recap", /\brecap\b|\bsummary\b|\bstudy (?:pack|plan)\b|\bplan\b|\bcalendar\b|\bdaily\b|\b(?:test|exam)\b.{0,20}\b(?:on|is|next)\b|\btext (?:me|it)\b|\bsms\b/],
+  ["text_recap", /\brecap\b|\bsummary\b|\bstudy (?:pack|plan)\b|\bplan\b|\bcalendar\b|\bdaily\b|\b(?:test|exam)s?\b|\btext (?:me|it)\b|\bsms\b|\blink\b/],
   ["file_report", /\bbull(?:y|ied|ies|ying)\b|\breport\b|\bhurt\b|\bhit(?:s|ting)?\b|\bteas(?:e|ed|ing)\b|\bunsafe\b|\bscared\b|\bafraid\b|\bthreat|\babuse|\bfight|\bfile (?:it|that)\b/],
   ["check_report", /\breference\b|\breport\b|\bread (?:my|it)\b/],
   ["switch_language", /\blanguage\b|\benglish\b|\bzulu\b|\bafrikaans\b|\bsetswana\b|\btswana\b|\bsotho\b|\bxhosa\b|\bswitch\b|\bpraat\b|\bkhuluma\b|\bbua\b/],
   ["teach_back", /\bteach\b|\bexplain (?:it )?back\b|\band then\b|\bfirst (?:i|you)\b|\bthen (?:i|you)\b/],
   ["past_paper", /\bpast (?:exam )?papers?\b|\bquestion papers?\b|\bexam papers?\b|\bterm [1-4]\b|\bterm (?:one|two|three|four)\b|\bmemo\b|\bmatric\b|\btrials?\b|\bpapers?\b/],
   ["set_timer", /\bminutes?\b|\bseconds?\b|\bmins?\b|\bgive me (?:some |a (?:bit|little|moment|sec(?:ond)?|minute) |more )?time\b|\blet me (?:think|try|work|do|figure)\b|\bhold on\b|\bwait\b|\bcall (?:me |you )?back\b|\bhang up\b/],
-  ["practice_questions", /\bpractice\b|\bquestions\b|\bexercises?\b|\bproblems\b|\bsums\b|\btest me\b|\bquiz me\b|\banswers\b|\bmore like (?:this|that)\b|\btext them\b|\bread them\b/],
+  ["practice_questions", /\bpractice\b|\bquestions\b|\bexercises?\b|\bproblems\b|\bsums\b|\btest me\b|\bquiz me\b|\banswers\b|\bmore like (?:this|that)\b|\btext them\b|\bread them\b|\bcalculus\b|\bderivatives?\b|\bdifferentiat|\btangents?\b|\bturning points?\b|\bstationary\b|\boptimi[sz]|\bfirst principles\b/],
+  ["study_pdf", /\bpdf\b|\bstudy (?:material|notes|pack|guide)s?\b|\bnotes\b|\bworksheet\b|\brevision\b|\bmaterials?\b|\bharder\b|\beasier\b|\bmore on\b|\bfewer\b|\bless questions\b|\bfocus|\bcalculus\b|\blink\b/],
 ];
 
 function plain(text: string): string {
