@@ -162,6 +162,16 @@ With the key set, Kopallo tries Groq, then Cerebras (`qwen-3.8-27b`, then `gpt-o
 | `CLAUDE_DAILY_CAP` | `1000` | Most Claude Haiku requests a day. 1,000 is at most about $0.35 a day. After it, the free routes answer. `0` means no cap. |
 | `LOG_SPEECH` | `false` | `true` adds the first 120 characters of what the learner said and what Kopallo said to each `turn_summary` log line. Use it only for a test call with an adult, then set it back, because it keeps a child's words in the logs. |
 
+#### 6i. Listening settings (optional)
+
+These go into ConversationRelay's TwiML. Attribute names and limits are from Twilio's ConversationRelay page (https://www.twilio.com/docs/voice/twiml/connect/conversationrelay).
+
+| Key | Default | What it does |
+|---|---|---|
+| `TURN_MIN_SILENCE_MS` | `700` | Sets `turnMinSilence`: how long the learner must be quiet before their turn ends (Twilio allows 100 to 2000, its default is 300). At 300, a learner who paused mid-sentence ("I have a maths test." pause "Calculus.") was cut into two turns, and Kopallo answered half a sentence. Raise it to `900` if that still happens; lower it if replies feel slow. |
+| `INTERRUPT_SENSITIVITY` | `medium` | Sets `interruptSensitivity` (`high`, `medium` or `low`; Twilio's default is `high`). Lower means a cough or background voice is less likely to cut Kopallo off mid-sentence. |
+| `TURN_DETECTION` | `false` | `true` turns on Twilio's semantic end-of-turn detection (`turnDetection`), which listens for whether the sentence sounds finished. Twilio says it isn't PCI compliant or a HIPAA Eligible Service. Try it only if `TURN_MIN_SILENCE_MS` alone doesn't fix split sentences. |
+
 #### 6h. Claude Haiku 5.5 through Anthropic's API (main, paid)
 
 Claude doesn't hit free-tier limits, so it fixes "Kopallo lost track" from busy free routes. A Claude Pro plan doesn't cover the API: it's billed separately, from credit you buy. Signing up, accepting the terms and buying credit are yours to do.
@@ -490,6 +500,8 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | `callback_placed`, but no ring | Twilio refused the call: check **Monitor** → **Logs** → **Calls** in Twilio, and the Geo permissions in 10c. |
 | `callback_machine` | Voicemail picked up, so Kopallo hung up. |
 | A test call keeps talking to your voicemail | If `voicemail_end` and `ai_said_end` never appear, the Lambda is running an older zip: `call_started` shows `built`, when the zip answering calls was built. Add the `MachineDetection` lines in 8c to hang up before Kopallo speaks. |
+| You keep having to repeat yourself | Look for `learner_repeated` and `kopallo_reasked` in the logs. Many `learner_repeated` with short `turnsAgo` and no `kopallo_reasked` usually means your sentences are being split: raise `TURN_MIN_SILENCE_MS` (6i). Many `kopallo_reasked` means the AI is re-asking: send the `turn_summary` lines. |
+| The study plan isn't made | Look for `study_plan_started`, `plan_slot_filled` and `study_plan_made`. If `flow_offer` with `kind` `pack` never shows, the zip is older than round 22 or texting isn't set up (`RECAP_FROM`). `study_plan_failed` gives the reason. |
 | `toolsOffered` changes from turn to turn | That's the list the free routes get. On a Claude turn, `claudeTools` is the same number every turn, and `cachePct` shows up. If `turn_summary` has neither, the zip on the Lambda is older than the cost saver. |
 | Text booking gets no reply on a US phone | The US number isn't registered for texting yet (10d). The call should still come. |
 | Kopallo says reports aren't available | `REPORT_REVIEW_CODE` isn't set, or `REPORT_DAYS` is `0` (11c). |
@@ -541,6 +553,13 @@ Search the log group for these words (CloudWatch → **Log groups** → `/aws/la
 | `ai_said_end`, then `call_goodbye_end` | AI reply | the AI said it was ending the call ("I'm ending the call now. Goodbye."), so Kopallo hung up once that was said |
 | `call_started` | call | `outbound` (a call you placed), `answeredBy` (Twilio's answering-machine result, when you asked for it), `built` (when the Lambda zip was built, in UTC: check it matches the zip you uploaded) |
 | `call_limit_skipped` | a call you placed from your Twilio account | the daily per-number limit (`MAX_CALLS_PER_CALLER_PER_DAY`, default 10) only counts calls that ring in, so test calls don't lock you out |
+| `study_plan_started` | the learner said yes to the study plan | `haveDay` and `topics`: what they had already told Kopallo, so it isn't asked again |
+| `plan_slot_filled` | an answer during the study plan | `slot` is `day`, `topics`, `time`, `offer` (a topic or day said right after the offer) or `skipped` ("I don't know") |
+| `plan_slot_reask` | an answer that didn't answer the plan's question | `tries`, and `movedOn` true when Kopallo went on with what it had rather than asking a third time |
+| `study_plan_made` | the plan was saved for texting | `days` to the test, `topics`, `practice` (checked questions), `daily` (reminder texts booked), `link` (plan link made), `time` (`said`, `moved` into texting hours, `default` 5 pm, or `none`) |
+| `study_plan_failed`, `study_plan_dropped` | the plan couldn't be saved, or the learner said never mind | `reason` or `why` |
+| `learner_repeated` | learner line | they said much the same as one of their last 4 lines (`turnsAgo`): they had to repeat themselves. No words are logged. Also in `turn_summary` as `learnerRepeated` |
+| `kopallo_reasked` | AI reply | Kopallo asked much the same question it already asked on this call. Also in `turn_summary` as `reasked` |
 | `prompt_lang` | learner line | the language Twilio's listener reported for that line |
 
 ## Adding the physics checker

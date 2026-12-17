@@ -165,14 +165,11 @@ describe("the study pack offer, made in code", () => {
     expect(await t.store.getRecord(offerKey("c1"), Math.floor(T0 / 1000))).toMatchObject({ kind: "pack", date: "2027-01-26" });
     expect(events(t, "flow_offer")[0]).toMatchObject({ kind: "pack", days: 6 });
 
+    // Round 22: the yes is handled in code. The day is known, so only the topics are asked.
+    t.sent.length = 0;
     await say(t, "yes please");
-    const note = JSON.stringify(calls[0].messages);
-    expect(note).toContain("said yes to the study pack");
-    expect(note).toContain("text_recap with test_date 2027-01-26");
-    expect(note).toContain("never say you can't send a link");
-    // Claude gets every tool, the study pack and PDF ones included.
-    const names = calls[0].tools!.map((x) => (x as { name: string }).name);
-    expect(names).toEqual(expect.arrayContaining(["text_recap", "practice_questions", "study_pdf"]));
+    expect(said(t)).toBe("Great. What topics does it cover?");
+    expect(calls).toHaveLength(0);
   });
 
   it("doesn't offer twice in a call", async () => {
@@ -354,13 +351,15 @@ describe("live test 6: 'I have a maths test, calculus'", () => {
     expect(readTestAsk("I like my maths teacher", TODAY)).toBeNull();
   });
 
-  it("offers the study pack in code, and the yes tells the AI to ask the day", async () => {
+  it("offers the study pack in code, and the yes asks only for the day (round 22: no AI)", async () => {
     const calls: MessageCreateParamsNonStreaming[] = [];
-    const { t } = await onCall([text("Which day is the test?")], calls);
+    const { t } = await onCall([], calls);
     await say(t, "I have a math test calculus");
-    expect(said(t)).toContain("Want me to text you a study plan");
+    expect(said(t)).toContain("Good luck for your calculus test! Want me to text you a study plan");
+    t.sent.length = 0;
     await say(t, "yes");
-    expect(JSON.stringify(calls[0].messages)).toContain("ask which day the test is");
+    expect(said(t)).toBe("Great. Which day is the test?");
+    expect(calls).toHaveLength(0);
   });
 
   it("replaces AI calculus questions the checker can't confirm with checked ones, instead of an error", async () => {

@@ -60,7 +60,7 @@ export function callbackWelcome(way: PhotoWay, planned: boolean | "quiz" | "chec
 const NOTES: Record<PhotoWay, string> = {
   text: "(Kopallo note, not said by the learner: on this call the learner can text a photo of their working to the number they called.)",
   web: "(Kopallo note, not said by the learner: the learner is calling from the Kopallo website and can add a photo of their working on the page.)",
-  none: "(Kopallo note, not said by the learner: photos can't be sent on this call. Never ask them to text or send a photo: ask them to read their working aloud, one line at a time.)",
+  none: "(Kopallo note, not said by the learner: photos can't be sent on this call. Never ask them to text or send a photo: ask them to tell you their working or the question in their own words, and work from what they say.)",
 };
 
 /** The note the tutor gets with the learner's first words, so it never offers a photo route that this call lacks. */

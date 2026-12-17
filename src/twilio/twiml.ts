@@ -51,6 +51,14 @@ export interface RelayOptions {
  * ("any"), and backchannel sounds such as "mm-hmm" don't cut the tutor off.
  * Echo filtering is off unless ECHO_FILTER=true, because it can drop the
  * learner's first words when they repeat words from the greeting.
+ *
+ * Listening settings (attributes from
+ * https://www.twilio.com/docs/voice/twiml/connect/conversationrelay):
+ * - turnMinSilence (TURN_MIN_SILENCE_MS, default 700): silence that ends a
+ *   turn. Twilio's 300 ms split learners who pause to think into two turns.
+ * - interruptSensitivity (INTERRUPT_SENSITIVITY, default medium): how sure
+ *   speech must be before it interrupts Kopallo. Twilio's default is high.
+ * - turnDetection (TURN_DETECTION, off by default): semantic end of turn.
  */
 export function conversationRelayTwiml(cfg: Config, opts: RelayOptions = {}): string {
   const attrs: Record<string, string> = {
@@ -62,7 +70,10 @@ export function conversationRelayTwiml(cfg: Config, opts: RelayOptions = {}): st
     ignoreBackchannel: "true",
     echoPromptFiltering: cfg.echoFilter ? "true" : "false",
     hints: HINTS.join(","),
+    turnMinSilence: String(cfg.turnMinSilenceMs),
+    interruptSensitivity: cfg.interruptSensitivity,
   };
+  if (cfg.turnDetection) attrs.turnDetection = "true";
   if (cfg.ttsProvider) attrs.ttsProvider = cfg.ttsProvider;
   if (cfg.voice) attrs.voice = cfg.voice;
   if (cfg.transcriptionProvider) attrs.transcriptionProvider = cfg.transcriptionProvider;

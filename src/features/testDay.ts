@@ -111,6 +111,25 @@ export function readTestAsk(text: string, today: string): TestAsk | null {
   return { date: day, subject };
 }
 
+/**
+ * A day said on its own, as an answer to "which day is the test?":
+ * "Tuesday", "next Friday", "tomorrow", "the 25th", "in 5 days".
+ * Returns the day (YYYY-MM-DD), null when they said they don't know or
+ * gave no exact day ("next week", "not sure"), or undefined when the line
+ * says nothing about a day.
+ */
+export function readTestDay(text: string, today: string): string | null | undefined {
+  const line = plain(text);
+  if (!line) return undefined;
+  const day = dayIn(line, today) ?? dayIn(`the ${line}`, today);
+  if (day) {
+    const ahead = daysBetween(today, day);
+    return ahead >= 1 && ahead <= MAX_TEST_DAYS_AHEAD ? day : undefined;
+  }
+  if (day === null || /\b(?:don'?t know|not sure|no idea|no date|not yet|i forgot|unsure|haven'?t been told)\b/.test(line)) return null;
+  return undefined;
+}
+
 /** The test's day as said aloud: "tomorrow", "on Tuesday", "on Tuesday the 29th". */
 export function sayTestDay(today: string, day: string | null): string {
   if (!day) return "";

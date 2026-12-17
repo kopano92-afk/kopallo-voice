@@ -11,6 +11,7 @@ import { endSession, textToken } from "../twilio/messages";
 import { CHECK_TOOL_NAME, SYSTEM_PROMPT, checkTool, readToolLines, runCheck } from "./prompt";
 import { SpeechChunker } from "./speech";
 import { cueNote, earlierLearnerLines, readCues } from "./cues";
+import { earlierReplies, learnerRepeated, reasked } from "./repeats";
 import { FEATURE_TOOLS, FEATURE_TOOL_NAMES, type ToolRunner } from "../features/tools";
 import type { LanguageFollower } from "../features/languageFollow";
 import { cleanReply, stripSelfTalk } from "./selfTalk";
@@ -360,6 +361,9 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
     const note = cueNote(readCues(said, before), before);
     if (note) notes.push(note);
   }
+  // Live test 6: "I had to repeat myself". Counted here (no words logged) so CloudWatch shows it.
+  const repeatedAgo = learnerRepeated(said, earlierLearnerLines(state.history, 4));
+  if (repeatedAgo !== null) deps.log("learner_repeated", { connectionId, turnsAgo: repeatedAgo, words: said.trim().split(/\s+/).length });
   // Every spoken step is checked in code against the problem, so a wrong step is never praised (live test 4).
   let stepsChecked = 0;
   let stepsWrong = 0;
@@ -520,6 +524,8 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
   }
   await chain;
 
+  const askedAgain = !superseded && !gone && reasked(spoken, earlierReplies(state.history));
+  if (askedAgain) deps.log("kopallo_reasked", { connectionId });
   deps.log("turn_timing", {
     connectionId,
     outcome: gone ? "gone" : superseded ? "superseded" : outcome,
@@ -539,6 +545,9 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
     toolsOffered: ["check_working", ...offered],
     // Claude always gets every tool (cached), so this number stays the same on every Claude turn.
     claudeTools: 1 + FEATURE_TOOLS.length,
+    // The learner said much the same as a recent line, or Kopallo asked a question it already asked.
+    learnerRepeated: repeatedAgo !== null,
+    reasked: askedAgain,
     stepsChecked,
     stepsWrong,
     toolsCalled,
@@ -572,7 +581,7 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
       ? `You had started answering and had said: "${quote(spoken)}".`
       : "You had not said anything yet.";
     await store.release(connectionId, turnId, {
-      carry: `(Kopallo note, not said by the learner: before your last reply finished, the learner said more. Your reply was to this:\n${quote(userText)}\n${saidSoFar} Answer what comes next, using the earlier words only if they still matter.)`,
+      carry: `(Kopallo note, not said by the learner: before your last reply finished, the learner said more. Your reply was to this:\n${quote(userText)}\n${saidSoFar} The earlier words and what comes next are one message from the learner, often one sentence split by a pause: answer them together, and never ask for anything in the earlier words again.)`,
     });
     return "superseded";
   }

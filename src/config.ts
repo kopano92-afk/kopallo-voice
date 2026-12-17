@@ -148,6 +148,27 @@ export interface Config {
    * hearing itself on speakerphone.
    */
   echoFilter: boolean;
+  /**
+   * ConversationRelay turnMinSilence: how many milliseconds of silence end the
+   * learner's turn (Twilio allows 100 to 2000, default 300). 300 ms cuts a
+   * learner who pauses mid-sentence into two turns, which made Kopallo answer
+   * half a sentence and ask again. Default here 700.
+   * https://www.twilio.com/docs/voice/twiml/connect/conversationrelay
+   */
+  turnMinSilenceMs: number;
+  /**
+   * ConversationRelay interruptSensitivity: high, medium or low (Twilio's
+   * default is high). "low requires more confident, longer speech before
+   * triggering an interrupt", so noise and "mm" don't cut Kopallo off.
+   * Default here medium.
+   */
+  interruptSensitivity: "high" | "medium" | "low";
+  /**
+   * ConversationRelay turnDetection (semantic end of turn). Off by default.
+   * Twilio notes it "isn't PCI compliant or a HIPAA Eligible Service".
+   * When on, eotThreshold sets how sure it must be (0.5 to 0.9, default 0.8).
+   */
+  turnDetection: boolean;
 
   /** Days a learner's mistake notes are kept, with their yes. 0 turns memory off. */
   memoryDays: number;
@@ -189,6 +210,12 @@ function int(name: string, fallback: number, min: number, max: number): number {
     throw new Error(`${name} must be a whole number from ${min} to ${max}`);
   }
   return n;
+}
+
+function sensitivity(name: string, fallback: "high" | "medium" | "low"): "high" | "medium" | "low" {
+  const raw = (optional(name) ?? fallback).toLowerCase();
+  if (raw !== "high" && raw !== "medium" && raw !== "low") throw new Error(`${name} must be high, medium or low`);
+  return raw;
 }
 
 function numberList(name: string): string[] | null {
@@ -402,6 +429,9 @@ export function loadConfig(): Config {
     memoryDays: int("MEMORY_DAYS", 30, 0, 365),
     moodCues: (optional("MOOD_CUES") ?? "true") !== "false",
     echoFilter: (optional("ECHO_FILTER") ?? "false") === "true",
+    turnMinSilenceMs: int("TURN_MIN_SILENCE_MS", 700, 100, 2000),
+    interruptSensitivity: sensitivity("INTERRUPT_SENSITIVITY", "medium"),
+    turnDetection: (optional("TURN_DETECTION") ?? "false") === "true",
     recapFrom: sender("RECAP_FROM"),
     recapCountries: prefixList("RECAP_COUNTRIES", "+27,+1"),
     maxRecapsPerCallerPerDay: int("MAX_RECAPS_PER_CALLER_PER_DAY", 2, 1, 20),

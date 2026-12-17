@@ -29,7 +29,19 @@ import { callbacksOn, lineFor, reachable } from "./reach";
 import { readLanguage } from "./languageSwitch";
 import { smsFailure } from "../twilio/sms";
 import { CALCULUS_NAMES, calculusKindIn, makeCalculus, type CalculusKind } from "./calculus";
-import { readTestAsk, sayTestDay, type TestAsk } from "./testDay";
+import { readTestAsk, readTestDay, sayTestDay, type TestAsk } from "./testDay";
+import { RECAP_TOOL } from "./tools";
+import {
+  cancelsPlan,
+  readDailyTime,
+  sayClock,
+  sayTopics,
+  slotQuestion,
+  TIME_QUESTION,
+  topicFromShortAnswer,
+  topicsIn,
+  wantsToMoveOn,
+} from "./planFlow";
 import { todayFor } from "./studyPack";
 import { daysBetween } from "./localTime";
 
@@ -80,6 +92,8 @@ export interface Offer {
   minutes: number;
   /** For a study pack: the test's day (YYYY-MM-DD), or "" when they gave none. */
   date?: string;
+  /** For a study pack: topics the learner already named, so they're never asked again. */
+  topics?: string[];
   /** How many unclear answers it has had. It's asked about once more, then dropped. */
   unclear?: number;
 }
@@ -420,7 +434,7 @@ async function say(ctx: AppContext, connectionId: string, turnId: string, line: 
 async function putOffer(ctx: AppContext, connectionId: string, offer: Offer): Promise<void> {
   await ctx.store.putRecord(
     offerKey(connectionId),
-    { kind: offer.kind, minutes: offer.minutes, unclear: offer.unclear ?? 0, date: offer.date ?? "" },
+    { kind: offer.kind, minutes: offer.minutes, unclear: offer.unclear ?? 0, date: offer.date ?? "", topics: (offer.topics ?? []).join("|") },
     Math.floor(ctx.turn.now() / 1000) + OFFER_SECONDS,
   );
 }
@@ -432,7 +446,8 @@ async function takeOffer(ctx: AppContext, connectionId: string): Promise<Offer |
   const minutes = typeof rec.minutes === "number" ? rec.minutes : 0;
   const unclear = typeof rec.unclear === "number" ? rec.unclear : 0;
   const date = typeof rec.date === "string" ? rec.date : "";
-  return kind ? { kind, minutes, unclear, date } : null;
+  const topics = typeof rec.topics === "string" && rec.topics ? rec.topics.split("|") : [];
+  return kind ? { kind, minutes, unclear, date, topics } : null;
 }
 
 async function dropOffer(ctx: AppContext, connectionId: string): Promise<void> {
@@ -531,9 +546,22 @@ async function textSet(ctx: AppContext, connectionId: string, turnId: string, ca
 }
 
 /** The learner answered an offer Kopallo made. */
-async function answerOffer(ctx: AppContext, connectionId: string, turnId: string, call: CallState, reach: Reach, lang: FlowLang, offer: Offer, answer: "yes" | "no"): Promise<FlowResult> {
+async function answerOffer(ctx: AppContext, connectionId: string, turnId: string, call: CallState, reach: Reach, lang: FlowLang, offer: Offer, answer: "yes" | "no", text = ""): Promise<FlowResult> {
   ctx.turn.log("flow_offer_answer", { connectionId, kind: offer.kind, answer });
-  if (offer.kind === "pack") return { kind: "note", note: packAnswerNote(offer.date || null, answer) };
+  if (offer.kind === "pack") {
+    if (answer === "no") return { kind: "note", note: packAnswerNote(offer.date || null, answer) };
+    // Live test 7: the plan is made in code from here, so the AI can't forget it.
+    const today = todayOf(ctx, call);
+    const said = readTestDay(text, today);
+    const heard = topicsIn(text);
+    return startPlan(ctx, connectionId, turnId, call, lang, today, {
+      date: offer.date || (typeof said === "string" ? said : ""),
+      dayDone: Boolean(offer.date) || said !== undefined,
+      topics: (offer.topics ?? []).length ? (offer.topics as string[]) : heard,
+      stage: "slots",
+      tries: 0,
+    });
+  }
   if (offer.kind === "checkback") {
     if (answer === "yes" && reach.canCallBack && call.callerKey) return bookAndSay(ctx, connectionId, turnId, call, reach, lang, offer.minutes);
     return startTimer(ctx, connectionId, turnId, lang, offer.minutes * 60);
@@ -601,8 +629,9 @@ async function askForPractice(ctx: AppContext, connectionId: string, turnId: str
 export const packOfferedKey = (connectionId: string) => `packoffer#${connectionId}`;
 
 /** The study pack offer, said in code the first time a learner mentions a test coming. */
-export function packOfferLine(dayWords: string): string {
-  return `Good luck for your test${dayWords}! Want me to text you a study plan up to then, with checked practice questions? I can add a daily reminder text and a calendar link too.`;
+export function packOfferLine(dayWords: string, topics: string[] = []): string {
+  const what = topics.length ? `${sayTopics(topics)} ` : "";
+  return `Good luck for your ${what}test${dayWords}! Want me to text you a study plan up to then, with checked practice questions?`;
 }
 
 /** What the AI is told once the learner answers the study pack offer. */
@@ -612,12 +641,15 @@ export function packAnswerNote(date: string | null, answer: "yes" | "no"): strin
   return `${HEAD} the learner said yes to the study pack. If you don't know yet which topics the test covers, ask that one short question first. Then call text_recap with ${when}, the topics, a mistake and practice_question (from this call, or a first step on the topic), and calendar true. Ask once whether they'd like a daily reminder text, and at what time; if yes, add daily_texts true and daily_time. For calculus topics Kopallo adds its own checked calculus questions. Everything is texted to their phone, with the private plan link, so never say you can't send a link.)`;
 }
 
-async function offerPack(ctx: AppContext, connectionId: string, turnId: string, lang: FlowLang, today: string, test: TestAsk): Promise<FlowResult> {
+async function offerPack(ctx: AppContext, connectionId: string, turnId: string, lang: FlowLang, today: string, test: TestAsk, text: string): Promise<FlowResult> {
   // Once a call: after that, the AI carries on with it.
   const nowSec = Math.floor(ctx.turn.now() / 1000);
   if (!(await ctx.store.countWithin(packOfferedKey(connectionId), 1, nowSec + 3 * 3600))) return { kind: "none" };
-  await putOffer(ctx, connectionId, { kind: "pack", minutes: 0, date: test.date ?? "" });
-  ctx.turn.log("flow_offer", { connectionId, kind: "pack", days: test.date ? daysBetween(today, test.date) : 0 });
+  // Topics they named in this turn, even across a pause ("I have a maths test." "Calculus.").
+  const call = await ctx.store.getCall(connectionId);
+  const topics = topicsIn([...(call?.pending ?? []).filter((p) => !p.trim().startsWith("(")), text].join(" "));
+  await putOffer(ctx, connectionId, { kind: "pack", minutes: 0, date: test.date ?? "", topics });
+  ctx.turn.log("flow_offer", { connectionId, kind: "pack", days: test.date ? daysBetween(today, test.date) : 0, topics: topics.length });
   const dayWords = sayTestDay(today, test.date);
   if (lang !== "en") {
     return {
@@ -625,7 +657,289 @@ async function offerPack(ctx: AppContext, connectionId: string, turnId: string, 
       note: `${HEAD} the learner has a test${test.date ? ` on ${test.date}` : " coming"}. In ${LANG_NAME[lang]}, wish them luck in a few words and ask only this: would they like Kopallo to text them a study plan up to the test, with checked practice questions, and a daily reminder text and calendar link if they want? Ask nothing else.)`,
     };
   }
-  return say(ctx, connectionId, turnId, packOfferLine(dayWords), "watch");
+  return say(ctx, connectionId, turnId, packOfferLine(dayWords, topics), "watch");
+}
+
+// ---- The study plan, step by step ------------------------------------------------
+
+export const planKey = (connectionId: string) => `plan#${connectionId}`;
+/** A plan being set up is kept this long between answers. */
+const PLAN_SECONDS = 15 * 60;
+/** Unclear answers to one question before Kopallo moves on with what it has. */
+const PLAN_TRIES = 2;
+/** The daily text time when the learner says yes without a time. */
+const DEFAULT_DAILY = "17:00";
+
+export interface PlanState {
+  /** The test's day (YYYY-MM-DD), or "" when unknown. */
+  date: string;
+  /** True once the day was given, or they said they don't know it. */
+  dayDone: boolean;
+  topics: string[];
+  stage: "slots" | "time";
+  /** Unclear answers to the current question. */
+  tries: number;
+}
+
+function todayOf(ctx: AppContext, call: CallState): string {
+  const zone = call.zone ?? ctx.cfg.timeZones[ctx.cfg.timeZones.length - 1].zone;
+  return todayFor(ctx.turn.now(), zone);
+}
+
+async function putPlan(ctx: AppContext, connectionId: string, plan: PlanState): Promise<void> {
+  await ctx.store.putRecord(
+    planKey(connectionId),
+    { date: plan.date, dayDone: plan.dayDone ? 1 : 0, topics: plan.topics.join("|"), stage: plan.stage, tries: plan.tries },
+    Math.floor(ctx.turn.now() / 1000) + PLAN_SECONDS,
+  );
+}
+
+async function readPlan(ctx: AppContext, connectionId: string): Promise<PlanState | null> {
+  const rec = await ctx.store.getRecord(planKey(connectionId), Math.floor(ctx.turn.now() / 1000));
+  if (!rec || (rec.stage !== "slots" && rec.stage !== "time")) return null;
+  return {
+    date: typeof rec.date === "string" ? rec.date : "",
+    dayDone: rec.dayDone === 1,
+    topics: typeof rec.topics === "string" && rec.topics ? rec.topics.split("|") : [],
+    stage: rec.stage,
+    tries: typeof rec.tries === "number" ? rec.tries : 0,
+  };
+}
+
+async function dropPlan(ctx: AppContext, connectionId: string): Promise<void> {
+  await ctx.store.takeRecord(planKey(connectionId), Math.floor(ctx.turn.now() / 1000));
+}
+
+/** "Tuesday", "Tomorrow", "Tuesday the 29th": the day as an acknowledgement. */
+function dayAck(today: string, date: string): string {
+  const words = sayTestDay(today, date).trim().replace(/^on /, "");
+  return words ? words.replace(/^./, (c) => c.toUpperCase()) : "";
+}
+
+/** "Tuesday and calculus, got it." Empty when nothing new was heard. */
+function ackLine(today: string, date: string | null, topics: string[]): string {
+  const parts: string[] = [];
+  if (date) parts.push(dayAck(today, date));
+  if (topics.length) parts.push(sayTopics(topics));
+  if (!parts.length) return "";
+  const said = parts.join(" and ");
+  return `${said.replace(/^./, (c) => c.toUpperCase())}, got it.`;
+}
+
+/** Says a plan line in English, or asks the AI to say it in the call's language. */
+async function sayPlan(ctx: AppContext, connectionId: string, turnId: string, lang: FlowLang, line: string): Promise<FlowResult> {
+  if (lang !== "en") {
+    return { kind: "note", note: `${HEAD} Kopallo is setting up the learner's study plan. In ${LANG_NAME[lang]}, say only this, in your own words: "${line}" Ask nothing else.)` };
+  }
+  return say(ctx, connectionId, turnId, line, "watch");
+}
+
+/** The next question, or the plan itself when every answer is in. */
+async function nextPlanStep(ctx: AppContext, connectionId: string, turnId: string, call: CallState, lang: FlowLang, today: string, plan: PlanState, ack: string): Promise<FlowResult> {
+  const needDay = !plan.dayDone;
+  const needTopics = plan.topics.length === 0;
+  if (plan.stage === "slots" && (needDay || needTopics)) {
+    await putPlan(ctx, connectionId, plan);
+    return sayPlan(ctx, connectionId, turnId, lang, `${ack ? `${ack} ` : ""}${slotQuestion(needDay, needTopics)}`);
+  }
+  const timed: PlanState = { ...plan, stage: "time", tries: plan.stage === "time" ? plan.tries : 0 };
+  await putPlan(ctx, connectionId, timed);
+  return sayPlan(ctx, connectionId, turnId, lang, `${ack ? `${ack} ` : ""}${TIME_QUESTION}`);
+}
+
+async function startPlan(ctx: AppContext, connectionId: string, turnId: string, call: CallState, lang: FlowLang, today: string, plan: PlanState): Promise<FlowResult> {
+  ctx.turn.log("study_plan_started", { connectionId, haveDay: plan.dayDone, topics: plan.topics.length });
+  return nextPlanStep(ctx, connectionId, turnId, call, lang, today, plan, "Great.");
+}
+
+/** The learner's answer while a plan is being set up. */
+async function continuePlan(ctx: AppContext, connectionId: string, turnId: string, call: CallState, lang: FlowLang, plan: PlanState, text: string): Promise<FlowResult> {
+  const today = todayOf(ctx, call);
+  // In the time question, "no thanks" means no daily texts, not no plan.
+  if (cancelsPlan(text) && !(plan.stage === "time" && yesOrNo(text) === "no")) {
+    await dropPlan(ctx, connectionId);
+    ctx.turn.log("study_plan_dropped", { connectionId, why: "learner" });
+    return sayPlan(ctx, connectionId, turnId, lang, "No problem, no plan then. What would you like to work on?");
+  }
+
+  if (plan.stage === "slots") {
+    const asked = slotQuestion(!plan.dayDone, plan.topics.length === 0);
+    let newDay: string | null = null;
+    let filled = false;
+    const next: PlanState = { ...plan };
+    if (!plan.dayDone) {
+      const day = readTestDay(text, today);
+      if (day !== undefined) {
+        next.dayDone = true;
+        next.date = day ?? "";
+        newDay = day;
+        filled = true;
+        ctx.turn.log("plan_slot_filled", { connectionId, slot: "day", known: day !== null });
+      }
+    }
+    let newTopics: string[] = [];
+    if (plan.topics.length === 0) {
+      newTopics = topicsIn(text);
+      if (!newTopics.length && !filled && plan.dayDone) {
+        const own = topicFromShortAnswer(text);
+        if (own) newTopics = [own];
+      } else if (!newTopics.length && !filled && !plan.dayDone) {
+        // Both were asked for and no day was heard: a short answer is the topic.
+        const own = topicFromShortAnswer(text);
+        if (own && yesOrNo(text) === null) newTopics = [own];
+      }
+      if (newTopics.length) {
+        next.topics = newTopics;
+        filled = true;
+        ctx.turn.log("plan_slot_filled", { connectionId, slot: "topics", count: newTopics.length });
+      }
+    }
+    if (!filled && wantsToMoveOn(text)) {
+      // "I don't know": go on with what there is, rather than asking again.
+      if (!next.dayDone) next.dayDone = true;
+      if (!next.topics.length) next.topics = ["maths"];
+      ctx.turn.log("plan_slot_filled", { connectionId, slot: "skipped" });
+      return nextPlanStep(ctx, connectionId, turnId, call, lang, today, { ...next, tries: 0 }, "That's fine.");
+    }
+    if (!filled) {
+      if (plan.tries + 1 >= PLAN_TRIES) {
+        if (!next.dayDone) next.dayDone = true;
+        if (!next.topics.length) next.topics = ["maths"];
+        ctx.turn.log("plan_slot_reask", { connectionId, tries: plan.tries + 1, movedOn: true });
+        await putPlan(ctx, connectionId, { ...next, stage: "time", tries: 0 });
+        return {
+          kind: "note",
+          note: `${HEAD} Kopallo is setting up the learner's study plan and will go on with what it has. Answer what they just said in one short sentence, then ask only: "${TIME_QUESTION}")`,
+        };
+      }
+      await putPlan(ctx, connectionId, { ...plan, tries: plan.tries + 1 });
+      ctx.turn.log("plan_slot_reask", { connectionId, tries: plan.tries + 1, movedOn: false });
+      return {
+        kind: "note",
+        note: `${HEAD} Kopallo is setting up the learner's study plan and asked: "${asked}" Their words didn't answer it. Answer what they said in one short sentence, then ask that question again in a few words. Don't ask anything else, and don't ask for anything they already told you.)`,
+      };
+    }
+    return nextPlanStep(ctx, connectionId, turnId, call, lang, today, { ...next, tries: 0 }, ackLine(today, newDay, newTopics));
+  }
+
+  // The daily text time.
+  const time = readDailyTime(text, ctx.cfg.callbackFirstHour, ctx.cfg.callbackLastHour);
+  const answer = yesOrNo(text);
+  if (time) {
+    ctx.turn.log("plan_slot_filled", { connectionId, slot: "time", moved: time.moved });
+    return makePlan(ctx, connectionId, turnId, call, lang, today, plan, time.time, time.moved ? "moved" : "said");
+  }
+  if (answer === "no" || /\b(?:no (?:texts?|reminders?)|don'?t (?:text|remind))\b/.test(text.toLowerCase())) {
+    ctx.turn.log("plan_slot_filled", { connectionId, slot: "time", daily: false });
+    return makePlan(ctx, connectionId, turnId, call, lang, today, plan, null, "none");
+  }
+  if (answer === "yes" || wantsToMoveOn(text)) {
+    ctx.turn.log("plan_slot_filled", { connectionId, slot: "time", default: true });
+    return makePlan(ctx, connectionId, turnId, call, lang, today, plan, DEFAULT_DAILY, "default");
+  }
+  if (plan.tries + 1 >= PLAN_TRIES) {
+    ctx.turn.log("plan_slot_reask", { connectionId, tries: plan.tries + 1, movedOn: true });
+    return makePlan(ctx, connectionId, turnId, call, lang, today, plan, null, "none");
+  }
+  await putPlan(ctx, connectionId, { ...plan, tries: plan.tries + 1 });
+  ctx.turn.log("plan_slot_reask", { connectionId, tries: plan.tries + 1, movedOn: false });
+  return {
+    kind: "note",
+    note: `${HEAD} Kopallo is setting up the learner's study plan and asked whether they want a daily reminder text, and at what time. Their words didn't answer it. Answer what they said in one short sentence, then ask again in a few words, like "What time each day? Like 5 pm." Don't ask anything else.)`,
+  };
+}
+
+/** A first practice question for the plan's texts, made and checked by code where it can. */
+function planQuestion(topics: string[]): { question: string; practice: PracticeItem[] } {
+  const words = topics.join(" ");
+  const calc = calculusKindIn(words);
+  const asText = (q: string | undefined) => (q && q.length <= 110 && /^[\x20-\x7E]+$/.test(q) ? q : null);
+  if (calc) {
+    const q = asText(makeCalculus(calc, 1)[0]?.question);
+    if (q) return { question: q, practice: [] };
+  }
+  const builtIn: BuiltInTopic | null = /factoris/.test(words) ? "factorise" : /quadratic/.test(words) ? "quadratic" : /\bequations?\b|\balgebra\b/.test(words) ? "linear" : null;
+  if (builtIn) {
+    const practice = makeQuestions(builtIn, 4);
+    const q = asText(practice[0]?.question);
+    if (q) return { question: q, practice: practice.filter((p) => asText(p.question) && asText(p.answer)) };
+  }
+  const topic = (topics[0] ?? "maths").slice(0, 40);
+  return { question: `Write out one worked example on ${topic} and check every step.`, practice: [] };
+}
+
+/** Makes the plan with the recap tool (no AI), then says what's coming in one or two sentences. */
+async function makePlan(
+  ctx: AppContext,
+  connectionId: string,
+  turnId: string,
+  call: CallState,
+  lang: FlowLang,
+  today: string,
+  plan: PlanState,
+  dailyTime: string | null,
+  timeHow: "said" | "moved" | "default" | "none",
+): Promise<FlowResult> {
+  await dropPlan(ctx, connectionId);
+  const fresh = (await ctx.store.getCall(connectionId)) ?? call;
+  const tools = ctx.turn.tools;
+  const fail = (reason: string): FlowResult => {
+    ctx.turn.log("study_plan_failed", { connectionId, reason });
+    return { kind: "note", note: `${HEAD} the study plan couldn't be saved just now. Say sorry in one short sentence, and offer to help them practise on the call instead.)` };
+  };
+  if (!tools) return fail("no_tools");
+  const topics = plan.topics.length ? plan.topics : ["maths"];
+  const { question, practice } = planQuestion(topics);
+  const input: Record<string, unknown> = {
+    mistake: `Practise ${sayTopics(topics)} step by step and check each answer.`.slice(0, 118),
+    practice_question: question,
+    topics,
+    calendar: true,
+    daily_time: dailyTime ?? DEFAULT_DAILY,
+    daily_texts: dailyTime !== null,
+    reminder: dailyTime === null,
+  };
+  if (plan.date) input.test_date = plan.date;
+  if (practice.length) input.practice = practice;
+  let result = await tools(connectionId, fresh, RECAP_TOOL, input);
+  if (result.isError && practice.length && result.content.startsWith("INVALID_INPUT")) {
+    delete input.practice;
+    result = await tools(connectionId, fresh, RECAP_TOOL, input);
+  }
+  if (result.isError || !result.content.startsWith("Saved.")) return fail(result.isError ? "tool_error" : "not_saved");
+
+  const n = Number(/(\d+) checked practice question/.exec(result.content)?.[1] ?? 0);
+  const daily = Number(/(\d+) daily reminder text/.exec(result.content)?.[1] ?? 0);
+  const link = /private link/.test(result.content);
+  const oneReminder = /A reminder text is booked/.test(result.content);
+  ctx.turn.log("study_plan_made", {
+    connectionId,
+    days: plan.date ? daysBetween(today, plan.date) : 0,
+    topics: topics.length,
+    practice: n,
+    daily,
+    link,
+    time: timeHow,
+  });
+
+  const forDay = plan.date ? ` for ${sayTestDay(today, plan.date).trim().replace(/^on /, "")}` : "";
+  const what = `${sayTopics(topics)} study plan${forDay}`;
+  const parts: string[] = [];
+  if (n > 0) parts.push(`${n} checked practice question${n === 1 ? "" : "s"}`);
+  if (link) parts.push("a link to add it to your calendar");
+  const first = `Done! When we hang up, I'll text you your ${what}${parts.length ? `, with ${parts.join(" and ")}` : ""}.`;
+  let second: string;
+  if (daily > 0) {
+    const at = sayClock(dailyTime as string);
+    second = timeHow === "default" ? `I set the daily reminder for ${at}, and you can reply STOP anytime.` : timeHow === "moved" ? `I can only text during the day, so your daily reminder is at ${at}.` : `You'll get a reminder text every day at ${at}.`;
+  } else if (dailyTime !== null) {
+    second = "The daily texts couldn't be booked, sorry, but the plan is on its way.";
+  } else if (oneReminder) {
+    second = "I'll also send one reminder before the test.";
+  } else {
+    second = "Want to try a question now?";
+  }
+  return sayPlan(ctx, connectionId, turnId, lang, `${first} ${second}`);
 }
 
 function flowLang(code: string): FlowLang {
@@ -648,6 +962,10 @@ export async function runFlow(ctx: AppContext, connectionId: string, turnId: str
   }
 
   const reach = reachOf(ctx, connectionId, call);
+  // A study plan being set up reads its answers first, so "Tuesday" or "calculus" fills its slot.
+  const plan = await readPlan(ctx, connectionId);
+  if (plan && !isFiller(text)) return continuePlan(ctx, connectionId, turnId, call, lang, plan, text);
+
   const offer = await takeOffer(ctx, connectionId);
   // Live test 4: an answer to "text them or read them?" that wasn't a plain
   // yes went to the AI with the offer dropped, and the AI said it was sending
@@ -661,7 +979,21 @@ export async function runFlow(ctx: AppContext, connectionId: string, turnId: str
     ctx.turn.log("flow_offer_heard", { connectionId, kind: offer.kind, answer: answer ?? "unclear" });
     if (answer) {
       await dropOffer(ctx, connectionId);
-      return answerOffer(ctx, connectionId, turnId, call, reach, lang, offer, answer);
+      return answerOffer(ctx, connectionId, turnId, call, reach, lang, offer, answer, text);
+    }
+    if (offer.kind === "pack") {
+      // "Calculus." after the offer: they were telling Kopallo the topic, not saying no.
+      const today = todayOf(ctx, call);
+      const heard = topicsIn(text);
+      const day = readTestDay(text, today);
+      if (heard.length || typeof day === "string") {
+        const topics = heard.length ? heard : offer.topics ?? [];
+        const date = typeof day === "string" ? day : offer.date ?? "";
+        await putOffer(ctx, connectionId, { ...offer, topics, date });
+        ctx.turn.log("plan_slot_filled", { connectionId, slot: "offer", topics: heard.length, day: typeof day === "string" });
+        const ack = ackLine(today, typeof day === "string" ? day : null, heard);
+        return sayPlan(ctx, connectionId, turnId, lang, `${ack} Shall I text you a study plan for it, with checked practice questions?`);
+      }
     }
     if ((offer.unclear ?? 0) >= 1) await dropOffer(ctx, connectionId);
     else await putOffer(ctx, connectionId, { ...offer, unclear: (offer.unclear ?? 0) + 1 });
@@ -679,10 +1011,9 @@ export async function runFlow(ctx: AppContext, connectionId: string, turnId: str
   const practice = readPracticeAsk(text);
   if (practice) return askForPractice(ctx, connectionId, turnId, call, reach, lang, practice);
 
-  const zone = call.zone ?? ctx.cfg.timeZones[ctx.cfg.timeZones.length - 1].zone;
-  const today = todayFor(ctx.turn.now(), zone);
+  const today = todayOf(ctx, call);
   const test = readTestAsk(text, today);
-  if (test && reach.canText) return offerPack(ctx, connectionId, turnId, lang, today, test);
+  if (test && reach.canText) return offerPack(ctx, connectionId, turnId, lang, today, test, text);
 
   return unclearNote ? { kind: "note", note: unclearNote } : { kind: "none" };
 }
