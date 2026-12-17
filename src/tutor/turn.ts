@@ -28,6 +28,11 @@ export type StreamFn = (
   signal: AbortSignal,
   /** Called once if the reply has to wait for a busy AI to free up, before any words. */
   onWait?: () => void,
+  /**
+   * The feature tools the free routes get this turn (check_working always goes).
+   * Claude gets every tool on every turn, so its cached prefix stays the same.
+   */
+  freeRouteTools?: ReadonlySet<string>,
 ) => Promise<Message>;
 
 export interface TurnSettings {
@@ -214,9 +219,11 @@ export function buildParams(
           i === cue.index
             ? ({
                 role: "user",
+                // The hint goes after the learner's words, so everything before it
+                // matches what the next turn sends and can be read from the cache.
                 content: [
-                  { type: "text" as const, text: cue.text },
                   ...(typeof m.content === "string" ? [{ type: "text" as const, text: m.content }] : m.content),
+                  { type: "text" as const, text: cue.text },
                 ],
               } as MessageParam)
             : m,
@@ -228,9 +235,11 @@ export function buildParams(
   if (!last || last.role !== "user") throw new Error("The newest message must be the user's");
   const lastContent: ContentBlockParam[] =
     typeof last.content === "string" ? [{ type: "text", text: last.content }] : [...last.content];
-  const tail = lastContent[lastContent.length - 1];
+  // The breakpoint goes before this turn's hint, which the next turn won't send.
+  const at = cue && cue.index === messages.length - 1 && lastContent.length > 1 ? lastContent.length - 2 : lastContent.length - 1;
+  const tail = lastContent[at];
   if (tail && (tail.type === "text" || tail.type === "tool_result")) {
-    lastContent[lastContent.length - 1] = { ...tail, cache_control: { type: "ephemeral" } };
+    lastContent[at] = { ...tail, cache_control: { type: "ephemeral" } };
   }
   return {
     model: settings.model,
@@ -421,7 +430,8 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
   let outcome: "answered" | "refused" | "error" | "unavailable" = "answered";
   try {
     for (let round = 0; ; round++) {
-      const params = buildParams(settings, messages, round < MAX_TOOL_ROUNDS, cue, offered);
+      // Every tool for Claude, every turn: a fixed tool list keeps the cached prefix the same.
+      const params = buildParams(settings, messages, round < MAX_TOOL_ROUNDS, cue, null);
       let roundSpoke = false;
       rounds = round + 1;
       const askedAt = deps.now();
@@ -443,6 +453,8 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
           held = true;
           speak((language && HOLD_WORDS[language]) || HOLD_DEFAULT, false);
         },
+        // The free routes still get only the tools this turn may need (their per-minute token limits).
+        offered,
       );
 
       route = typeof message.model === "string" ? message.model : route;
@@ -533,6 +545,10 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
     outputTokens: tokens.output,
     cacheReadTokens: tokens.cacheRead,
     cacheWriteTokens: tokens.cacheWrite,
+    // Share of Claude's prompt read from the cache (billed at a tenth of the input price).
+    ...(tokens.input + tokens.cacheRead + tokens.cacheWrite > 0
+      ? { cachePct: Math.round((100 * tokens.cacheRead) / (tokens.input + tokens.cacheRead + tokens.cacheWrite)) }
+      : {}),
     ...(settings.logSpeech ? { heard: said.slice(0, 120), said: spoken.slice(0, 120) } : {}),
   });
 

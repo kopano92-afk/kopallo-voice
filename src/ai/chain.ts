@@ -2,6 +2,7 @@ import type { Message, MessageCreateParamsNonStreaming } from "@anthropic-ai/sdk
 import { dayKey, endOfDayPlus } from "../callerKey";
 import type { CallStore } from "../store/types";
 import type { StreamFn } from "../tutor/turn";
+import { CHECK_TOOL_NAME } from "../tutor/prompt";
 import {
   completeJson,
   RouteError,
@@ -219,7 +220,7 @@ export class AiChain {
    * "groq:qwen/qwen3.8-27b", for the turn's log.
    */
   stream(routes: AiRoute[]): StreamFn {
-    return async (params, onText, signal, onWait) => {
+    return async (params, onText, signal, onWait, freeRouteTools) => {
       let tried = 0;
       let waited = false;
       const limited = new Set<string>();
@@ -238,7 +239,7 @@ export class AiChain {
           };
           const askedAt = this.deps.now();
           try {
-            const { message, promptChars, maxTokens } = await this.streamOne(route, params, say, signal);
+            const { message, promptChars, maxTokens } = await this.streamOne(route, params, say, signal, freeRouteTools);
             const use = tokenUse(message);
             const cost = route.provider === "anthropic" ? haikuCostUsd(route.model, use) : null;
             this.deps.log("ai_answer", {
@@ -288,6 +289,7 @@ export class AiChain {
     params: MessageCreateParamsNonStreaming,
     onText: (d: string) => void,
     signal: AbortSignal,
+    freeRouteTools?: ReadonlySet<string>,
   ): Promise<{ message: Message; promptChars: number; maxTokens: number }> {
     if (route.provider === "bedrock" || route.provider === "anthropic") {
       const backend = route.provider === "bedrock" ? this.deps.bedrock! : this.deps.anthropic!;
@@ -299,7 +301,15 @@ export class AiChain {
     }
     const provider = this.deps.compat[route.provider as "groq" | "cerebras" | "openrouter"]!;
     const maxTokens = Math.min(params.max_tokens, this.deps.compatMaxTokens);
-    const body = toChatRequest(provider, route.model, { ...params, max_tokens: maxTokens }, this.deps.historyMessages);
+    // Groq, Cerebras and OpenRouter count every tool description against small per-minute
+    // limits, so they get check_working plus only the tools this turn may need.
+    const tools = freeRouteTools
+      ? (params.tools ?? []).filter((t) => {
+          const name = "name" in t ? String(t.name) : "";
+          return name === CHECK_TOOL_NAME || freeRouteTools.has(name);
+        })
+      : params.tools;
+    const body = toChatRequest(provider, route.model, { ...params, tools, max_tokens: maxTokens }, this.deps.historyMessages);
     const promptChars = JSON.stringify(body.messages).length + JSON.stringify(body.tools ?? []).length;
     const result = await streamChat(provider, body, onText, signal, {
       firstByteMs: this.deps.firstByteMs,

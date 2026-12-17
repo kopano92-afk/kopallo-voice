@@ -1,7 +1,8 @@
 import type { MessageParam } from "@anthropic-ai/sdk/resources/messages";
 
 /**
- * Which tools a turn offers the AI.
+ * Which tools a turn offers the free AI routes (Groq, Cerebras, OpenRouter).
+ * Claude gets every tool on every turn, so its cached prefix stays the same.
  *
  * Every tool's description is sent with every request, and the free AI
  * tiers count those tokens against a small per-minute limit (Groq's free

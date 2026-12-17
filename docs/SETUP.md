@@ -499,7 +499,7 @@ Search the log group for these words (CloudWatch → **Log groups** → `/aws/la
 
 | Word | One line per | What it tells you |
 |---|---|---|
-| `turn_summary` | turn | `outcome`, `route` (which model answered), `toolsOffered`, `toolsCalled`, `historyStored`, `historySent`, `language`, and on Claude `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens` for the whole turn; with `LOG_SPEECH=true`, also `heard` and `said` |
+| `turn_summary` | turn | `outcome`, `route` (which model answered), `toolsOffered` (the tools the free routes get; Claude gets every tool every turn), `toolsCalled`, `historyStored`, `historySent`, `language`, and on Claude `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens` and `cachePct` (the share of the prompt read from the cache) for the whole turn; with `LOG_SPEECH=true`, also `heard` and `said` |
 | `ai_answer` | AI reply | `route`, `ms`, `promptChars`, `estPromptTokens`, `maxTokens`, `after` (routes that failed first); on Claude also the real `inputTokens`, `outputTokens`, cache tokens and `estUsd` (that reply's cost in dollars) |
 | `ai_route_failed` | failed try | `route`, `kind` (`rate`, `auth`, `timeout`...), `status`, `retryAfterSec`, `limit` |
 | `ai_all_failed` | turn no AI could answer | `tried`, `resting` |

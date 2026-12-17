@@ -105,7 +105,7 @@ describe("Mood hints on a call", () => {
     const { calls, history } = await oneTurn("ugh I give up, two x is four so x is two");
     expect(calls).toHaveLength(2);
     for (const c of calls) {
-      const first = (c.messages[0].content as any[])[0];
+      const first = (c.messages[0].content as any[]).at(-1);
       expect(first.text).toMatch(/^\(Kopallo note, not said by the learner: a hint/);
       expect(first.text).toMatch(/frustrated/);
     }
