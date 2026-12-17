@@ -41,8 +41,9 @@ function weekdayOf(day: string): number {
   return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
 }
 
-const HAS_TEST = /\b(?:test|tests|exam|exams|assessment|quiz)\b/;
-const MINE = /\b(?:i have|i've got|i got|i've|i'm writing|i am writing|i'm doing|i write|we have|we've got|we're writing|we are writing|we write|there's|there is|my|our)\b/;
+// "I'm writing maths tomorrow" is how South African learners say they have a test or exam.
+const HAS_TEST = /\b(?:test|tests|exam|exams|assessment|quiz)\b|\b(?:i'm|i am|we're|we are|i'll be|we'll be) writing (?:maths?|mathematics|paper (?:one|two|1|2)|p[12])\b/;
+const MINE = /\b(?:i have|i've got|i got|i've|i'm writing|i am writing|i'm doing|i write|we have|we've got|we're writing|we are writing|we write|i'll be writing|we'll be writing|there's|there is|my|our)\b|^(?:a |the |my )?(?:maths? |class )?(?:test|exam) (?:is )?(?:on |next |this |tomorrow)/;
 const NOT_A_TEST_ASK = /\?|\btest me\b|\bquiz me\b|\b(?:went|was|wrote|did|failed|passed|got back)\b/;
 // With no day said, only a plain "I have a test" counts (live test 6: "I have a maths test, calculus"),
 // never a line about marks or results.

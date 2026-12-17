@@ -170,6 +170,7 @@ These go into ConversationRelay's TwiML. Attribute names and limits are from Twi
 |---|---|---|
 | `TURN_MIN_SILENCE_MS` | `700` | Sets `turnMinSilence`: how long the learner must be quiet before their turn ends (Twilio allows 100 to 2000, its default is 300). At 300, a learner who paused mid-sentence ("I have a maths test." pause "Calculus.") was cut into two turns, and Kopallo answered half a sentence. Raise it to `900` if that still happens; lower it if replies feel slow. |
 | `INTERRUPT_SENSITIVITY` | `medium` | Sets `interruptSensitivity` (`high`, `medium` or `low`; Twilio's default is `high`). Lower means a cough or background voice is less likely to cut Kopallo off mid-sentence. |
+| `TTS_VOICE` | `UgBBYS2sOqTuMpoF3BR0-v4` | The English voice: Twilio's own en-US ElevenLabs voice on ElevenLabs' v4 model, which Twilio recommends for "faster turn-taking" (https://www.twilio.com/docs/voice/conversationrelay/voice-configuration). Without a model Twilio uses the older Flash 2 for en-US. ConversationRelay costs $0.07 a minute whichever voice you pick. Set `default` to let Twilio choose, as before round 23, or another ElevenLabs voice ID with `-v4` on the end. If calls fail straight after the greeting with a `relay_error` about the voice, set `default`. |
 | `TURN_DETECTION` | `false` | `true` turns on Twilio's semantic end-of-turn detection (`turnDetection`), which listens for whether the sentence sounds finished. Twilio says it isn't PCI compliant or a HIPAA Eligible Service. Try it only if `TURN_MIN_SILENCE_MS` alone doesn't fix split sentences. |
 
 #### 6h. Claude Haiku 5.5 through Anthropic's API (main, paid)
@@ -560,6 +561,8 @@ Search the log group for these words (CloudWatch → **Log groups** → `/aws/la
 | `study_plan_failed`, `study_plan_dropped` | the plan couldn't be saved, or the learner said never mind | `reason` or `why` |
 | `learner_repeated` | learner line | they said much the same as one of their last 4 lines (`turnsAgo`): they had to repeat themselves. No words are logged. Also in `turn_summary` as `learnerRepeated` |
 | `kopallo_reasked` | AI reply | Kopallo asked much the same question it already asked on this call. Also in `turn_summary` as `reasked` |
+| `call_facts` | learner line with a name, grade, topic or test day | counts only: `facts`, and `name`, `grade`, `testDay` true or false, `topics` a number. What they said is kept for this call only and given to the AI each turn, so it never asks again |
+| `turn_timing` | each AI reply | milliseconds from the learner's words reaching Kopallo: `aiAskedMs` (AI asked), `firstWordsMs` (first words sent to Twilio), plus `aiFirstTextMs` (the AI's own wait), `firstPhraseChars` and `totalMs`. Add about 0.7 s of pause (`TURN_MIN_SILENCE_MS`) before and about 0.1 to 0.3 s of voice after for what the learner feels |
 | `prompt_lang` | learner line | the language Twilio's listener reported for that line |
 
 ## Adding the physics checker

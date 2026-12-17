@@ -1,3 +1,4 @@
+import { makeFactKeeper } from "../src/tutor/callFacts";
 import type { Message, MessageCreateParamsNonStreaming } from "@anthropic-ai/sdk/resources/messages";
 import type { Config } from "../src/config";
 import type { AppContext, Job } from "../src/context";
@@ -191,6 +192,7 @@ export function makeContext(
     now,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     log,
+    keepFacts: makeFactKeeper({ cfg, store, now, log }),
     tools: makeToolRunner({ cfg, store, ports, now, newId, log, startJob: async (job) => {
       jobs.push(job);
     }, send: async (connectionId, data) => {

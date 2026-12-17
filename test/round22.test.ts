@@ -69,7 +69,7 @@ describe("the study plan, made in code (live test 7)", () => {
     // Day and topic are known, so the only question left is the time.
     expect(await turn(t, "yes")).toBe("Great. Want a short reminder text each day before the test? If so, what time suits you?");
     const done = await turn(t, "5 pm");
-    expect(done).toMatch(/^Done! When we hang up, I'll text you your calculus study plan for Tuesday, with \d checked practice questions and a link to add it to your calendar\. You'll get a reminder text every day at 5 pm\.$/);
+    expect(done).toMatch(/^(?:Okay, setting that up now\. )?Done! When we hang up, I'll text you your calculus study plan for Tuesday, with \d checked practice questions and a link to add it to your calendar\. You'll get a reminder text every day at 5 pm\.$/);
     expect(calls).toHaveLength(0);
     expect(events(t, "study_plan_made")[0]).toMatchObject({ days: 6, topics: 1, link: true, time: "said" });
     expect(events(t, "study_plan_made")[0].daily).toBeGreaterThan(0);
@@ -86,7 +86,7 @@ describe("the study plan, made in code (live test 7)", () => {
     expect(await turn(t, "yes please")).toBe("Great. Which day is the test, and what topics does it cover?");
     expect(await turn(t, "Tuesday")).toBe("Tuesday, got it. What topics does it cover?");
     expect(await turn(t, "calculus")).toBe("Calculus, got it. Want a short reminder text each day before the test? If so, what time suits you?");
-    expect(await turn(t, "no thanks")).toMatch(/^Done! .*calculus study plan for Tuesday.*\. I'll also send one reminder before the test\.$/);
+    expect(await turn(t, "no thanks")).toMatch(/^(?:Okay, setting that up now\. )?Done! .*calculus study plan for Tuesday.*\. I'll also send one reminder before the test\.$/);
     expect(calls).toHaveLength(0);
     expect(events(t, "plan_slot_filled").map((e) => e.slot)).toEqual(["day", "topics", "time"]);
   });

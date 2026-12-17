@@ -159,7 +159,7 @@ function numberOf(word: string): number | null {
 
 /** Lines about the maths itself, or a callback for later, are never a request for time. */
 const NOT_TIME = /\?|\b(?:how|what|why|explain|tomorrow|tonight|later today|o'?clock|remind)\b|\bat \d/;
-const TIME_ASK = /\b(?:give me|let me|i need|i'?ll need|can i (?:have|get)|call me back|ring me back|phone me back|hang up and call|gee my|ngipha|ngiphe)\b/;
+const TIME_ASK = /\b(?:give me|let me|i need|i'?ll need|can i (?:have|get)|call me back|ring me back|phone me back|(?:call|ring|phone) me in|hang up and call|hold on|gee my|ngipha|ngiphe)\b/;
 const AMOUNT = /\b(\d{1,3}|a couple(?: of)?|a few|twenty[- ]five|[a-z]+)\s+(minutes?|mins?|seconds?|secs?|imizuzu|minute)\b/;
 const ZULU_AMOUNT = /\bimizuzu (?:engu-?)?(\d{1,2})\b/;
 const WORK_WORDS = /\b(?:time|work (?:on|it|them|this|that|these|out)|try (?:it|them|this|that|these)|do (?:it|them|this|these)|figure|solve (?:it|them|this|these)|write)\b/;
@@ -177,7 +177,12 @@ export interface TimeAsk {
 export function readTimeAsk(text: string): TimeAsk | null {
   const line = plain(text);
   if (!line || line.split(" ").length > 16 || NOT_TIME.test(line) || !TIME_ASK.test(line)) return null;
-  const callBack = /\b(?:call|ring|phone) me back\b|\bhang up and call\b/.test(line);
+  const callBack = /\b(?:call|ring|phone) me back\b|\b(?:call|ring|phone) me in\b|\bhang up and call\b/.test(line);
+  // "Give me a sec", "hold on a moment": a short pause on the line, not a timer of one second.
+  // Only a short line with no maths in it: "hold on, I think it's 12" is an answer.
+  if (!callBack && line.split(" ").length <= 7 && !/\d|\b(?:is|equals|it'?s)\b/.test(line) && /\b(?:a|one) (?:sec|second|moment|mo)\b|\bhold on\b/.test(line)) {
+    return { seconds: null, callBack: false, justThinking: true };
+  }
   let seconds: number | null = null;
   const z = ZULU_AMOUNT.exec(line);
   if (z) seconds = Number(z[1]) * 60;
@@ -189,6 +194,8 @@ export function readTimeAsk(text: string): TimeAsk | null {
   } else if (!z && /\bhalf an hour\b/.test(line)) {
     seconds = 30 * 60;
   }
+  // "Give me a second to write it down": a few seconds is a short pause, not a timer.
+  if (seconds !== null && seconds < 15 && !callBack) return { seconds: null, callBack: false, justThinking: true };
   if (seconds === null && !callBack && !WORK_WORDS.test(line) && !/\blet me think\b/.test(line)) return null;
   const justThinking = seconds === null && !callBack && /\blet me think\b/.test(line) && !WORK_WORDS.test(line);
   return { seconds, callBack, justThinking };
@@ -198,7 +205,7 @@ export function readTimeAsk(text: string): TimeAsk | null {
 export type BuiltInTopic = "linear" | "factorise" | "quadratic" | CalculusKind;
 
 const PRACTICE_ASK =
-  /\b(?:give|send|make|want|need|get|have|do|set|write)\b.*\b(?:questions?|practice|exercises?|problems|sums)\b|\b(?:test|quiz) me\b|\bpractice (?:questions?|problems)\b/;
+  /\b(?:give|send|make|want|need|get|have|do|set|write|text|sms|whatsapp)\b.*\b(?:questions?|practice|exercises?|problems|sums)\b|\b(?:test|quiz) me\b|\bpractice (?:questions?|problems)\b/;
 
 export interface PracticeAsk {
   count: number;
@@ -426,6 +433,16 @@ export async function speakFixed(ctx: AppContext, connectionId: string, turnId: 
   return sent ? "spoken" : "gone";
 }
 
+/**
+ * A few words while Kopallo does something that takes a moment (saving a
+ * plan, texting), so the line is never silent. Not stored in the history:
+ * the line that follows says what happened.
+ */
+async function sayFiller(ctx: AppContext, connectionId: string, turnId: string, line: string): Promise<void> {
+  if (!(await ctx.store.isActive(connectionId, turnId))) return;
+  await ctx.turn.send(connectionId, textToken(`${line} `, false));
+}
+
 async function say(ctx: AppContext, connectionId: string, turnId: string, line: string, then: "goodbye" | "checkback" | "watch"): Promise<FlowResult> {
   const r = await speakFixed(ctx, connectionId, turnId, line);
   return r === "spoken" ? { kind: "spoken", then } : { kind: "stopped" };
@@ -525,6 +542,7 @@ async function textSet(ctx: AppContext, connectionId: string, turnId: string, ca
     why = "Kopallo has texted the most practice for now, so ";
   } else {
     try {
+      if (lang === "en") await sayFiller(ctx, connectionId, turnId, "Okay, sending them now.");
       await ctx.ports.sendSms(reach.learner, ctx.cfg.recapFrom, questionsText(set));
       await saveSet(ctx.store, reach.owner, { ...set, texted: true });
       ctx.turn.log("practice_texted", { connectionId, questions: set.items.length, by: "flow" });
@@ -901,6 +919,7 @@ async function makePlan(
   };
   if (plan.date) input.test_date = plan.date;
   if (practice.length) input.practice = practice;
+  if (lang === "en") await sayFiller(ctx, connectionId, turnId, "Okay, setting that up now.");
   let result = await tools(connectionId, fresh, RECAP_TOOL, input);
   if (result.isError && practice.length && result.content.startsWith("INVALID_INPUT")) {
     delete input.practice;

@@ -14,6 +14,7 @@ import { cueNote, earlierLearnerLines, readCues } from "./cues";
 import { earlierReplies, learnerRepeated, reasked } from "./repeats";
 import { FEATURE_TOOLS, FEATURE_TOOL_NAMES, type ToolRunner } from "../features/tools";
 import type { LanguageFollower } from "../features/languageFollow";
+import type { FactKeeper } from "./callFacts";
 import { cleanReply, stripSelfTalk } from "./selfTalk";
 import { lastAssistantText, pickTools } from "./toolPick";
 import { checkSpokenSteps, stepNote } from "./stepCheck";
@@ -68,6 +69,8 @@ export interface TurnDeps {
   tools?: ToolRunner;
   /** Switches the call to the learner's language before a reply and says which language to use. */
   followLanguage?: LanguageFollower;
+  /** Keeps the learner's facts from this call (name, grade, topics, test day) and returns this turn's note. */
+  keepFacts?: FactKeeper;
 }
 
 /**
@@ -197,7 +200,7 @@ export function buildUserText(state: Pick<CallState, "carry" | "heardNote" | "pe
     );
   } else if (state.heardNote) {
     parts.push(
-      `(Kopallo note, not said by the learner: the learner started speaking while you were talking, so they only heard this much of your last reply: "${quote(state.heardNote)}")`,
+      `(Kopallo note, not said by the learner: the learner started speaking while you were talking, so they only heard this much of your last reply: "${quote(state.heardNote)}". Answer what they said; don't repeat the rest unless they ask.)`,
     );
   }
   // A quiet-line note that arrived together with the learner's words is out of date: answer the words.
@@ -355,6 +358,14 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
       deps.log("language_follow_failed", { connectionId, error: err instanceof Error ? err.name : "unknown" });
     }
   }
+  if (deps.keepFacts) {
+    try {
+      const note = await deps.keepFacts(connectionId, state, said);
+      if (note) notes.push(note);
+    } catch (err) {
+      deps.log("call_facts_failed", { connectionId, error: err instanceof Error ? err.name : "unknown" });
+    }
+  }
   if (settings.moodCues) {
     const before = earlierLearnerLines(state.history);
     // Only the learner's own words: Kopallo's notes (a photo, a quiet line) are left out.
@@ -396,6 +407,9 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
   const lockedAt = deps.now();
   let firstWordsAt: number | null = null;
   let aiFirstTextMs: number | null = null;
+  // When the first AI request went out, from the moment the learner's words arrived.
+  let aiAskedMs: number | null = null;
+  let firstPhraseChars: number | null = null;
   let rounds = 0;
   let held = false;
 
@@ -411,7 +425,10 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
       if (superseded || gone) return;
       if (!(await store.isActive(connectionId, turnId))) return stop("superseded");
       if (!(await deps.send(connectionId, textToken(phrase, last)))) return stop("gone");
-      if (firstWordsAt === null && phrase.trim()) firstWordsAt = deps.now();
+      if (firstWordsAt === null && phrase.trim()) {
+        firstWordsAt = deps.now();
+        firstPhraseChars = phrase.trim().length;
+      }
       spoken += phrase;
     });
   };
@@ -441,6 +458,7 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
       let roundSpoke = false;
       rounds = round + 1;
       const askedAt = deps.now();
+      if (aiAskedMs === null) aiAskedMs = askedAt - started;
       const message = await deps.stream(
         params,
         (delta) => {
@@ -531,7 +549,9 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
     outcome: gone ? "gone" : superseded ? "superseded" : outcome,
     waitMs: lockedAt - started,
     firstWordsMs: firstWordsAt === null ? null : firstWordsAt - started,
+    aiAskedMs,
     aiFirstTextMs,
+    firstPhraseChars,
     totalMs: deps.now() - started,
     rounds,
   });

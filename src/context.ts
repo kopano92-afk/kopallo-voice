@@ -10,6 +10,7 @@ import { callbackEndpoint, config, type Config } from "./config";
 import { DynamoCallStore } from "./store/dynamo";
 import type { CallStore } from "./store/types";
 import { makeLanguageFollower } from "./features/languageFollow";
+import { makeFactKeeper } from "./tutor/callFacts";
 import { AiChain } from "./ai/chain";
 import { cerebrasProvider, groqProvider, openRouterProvider } from "./ai/openaiCompat";
 import { anthropicBackend, bedrockBackend } from "./tutor/claude";
@@ -187,6 +188,7 @@ export function appContext(): AppContext {
       log,
       tools,
       followLanguage: makeLanguageFollower({ cfg, store, tools, now: () => Date.now(), log }),
+      keepFacts: makeFactKeeper({ cfg, store, now: () => Date.now(), log }),
     },
     startJob,
     async readTwilioPhoto(mediaUrl) {

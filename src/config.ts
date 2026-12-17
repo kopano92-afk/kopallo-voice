@@ -197,6 +197,23 @@ function required(name: string): string {
   return v;
 }
 
+/**
+ * Twilio's own en-US ElevenLabs voice on ElevenLabs' v4 model, which Twilio
+ * recommends ("v4 reduces median inference latency to about 100ms"):
+ * https://www.twilio.com/docs/voice/conversationrelay/voice-configuration
+ * Without a model Twilio uses Flash 2 for en-US. ConversationRelay costs the
+ * same $0.07 a minute whichever voice is used.
+ */
+export const DEFAULT_VOICE = "UgBBYS2sOqTuMpoF3BR0-v4";
+
+/** TTS_VOICE, or the v4 default for English (US) on ElevenLabs. "default" leaves the voice to Twilio. */
+function mainVoice(provider: string | null, language: string): string | null {
+  const v = optional("TTS_VOICE");
+  if (v === "default") return null;
+  if (v) return v;
+  return (provider === null || provider === "ElevenLabs") && language === "en-US" ? DEFAULT_VOICE : null;
+}
+
 function optional(name: string): string | null {
   const v = process.env[name]?.trim();
   return v ? v : null;
@@ -392,7 +409,7 @@ export function loadConfig(): Config {
     eagerToolStreaming: (optional("EAGER_TOOL_STREAMING") ?? "true") === "true",
     language: optional("LANGUAGE") ?? "en-US",
     ttsProvider: optional("TTS_PROVIDER"),
-    voice: optional("TTS_VOICE"),
+    voice: mainVoice(optional("TTS_PROVIDER"), optional("LANGUAGE") ?? "en-US"),
     transcriptionProvider: optional("TRANSCRIPTION_PROVIDER"),
     speechModel: optional("SPEECH_MODEL"),
     extraLanguages: languageList("EXTRA_LANGUAGES", "af-ZA,zu-ZA"),

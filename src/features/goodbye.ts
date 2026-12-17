@@ -33,6 +33,9 @@ const GOODBYE_PHRASES = [
   /\b(?:i'?m|i am) done for (?:now|today|tonight)\b/,
   /\b(?:i )?(?:have|gotta|got) to go\b/,
   /\bi (?:have|must) go\b/,
+  // "I gotta go", "I need to go now": only at the end, so "I need to go through this" isn't a goodbye.
+  /\b(?:gotta|got to|need to|have to|must) go(?: now| sorry| bye| guys)?$/,
+  /\b(?:speak|chat) (?:to you )?(?:later|soon|tomorrow)\b/,
   /\bcheers\b/,
   // Afrikaans
   /\btotsiens\b/,
