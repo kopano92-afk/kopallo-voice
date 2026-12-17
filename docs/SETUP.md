@@ -90,7 +90,7 @@ The same `CallState` permissions also keep the AI routes' daily counts and rest 
 
 ### 6. The AI that answers (free keys)
 
-Kopallo needs at least one of these. Groq alone works, but its free limits are low, so add Cerebras (6f) as a backup; OpenRouter is a third. Creating each account, and accepting its terms, is yours to do. Groq and OpenRouter need the account holder to be 18 or older; Cerebras needs 13 or the age of digital consent in your country.
+Kopallo needs at least one of these. The most reliable is Claude Haiku 5.5 through Anthropic's API (6h), paid from about $5 of prepaid credit. Groq alone works free, but its free limits are low, so add Cerebras (6f) or OpenRouter (6b) as backups. Creating each account, and accepting its terms, is yours to do. Groq and OpenRouter need the account holder to be 18 or older; Cerebras needs 13 or the age of digital consent in your country.
 
 #### 6a. Groq (main, free)
 
@@ -116,6 +116,7 @@ Lambda → `kopallo-voice` → **Configuration** → **Environment variables** �
 
 | Key | Value |
 |---|---|
+| `ANTHROPIC_API_KEY` | The Claude Console key from 6h (paid; goes first when set) |
 | `GROQ_API_KEY` | The Groq key from 6a |
 | `CEREBRAS_API_KEY` | The Cerebras key from 6f (optional, recommended) |
 | `OPENROUTER_API_KEY` | The OpenRouter key from 6b (optional) |
@@ -158,7 +159,20 @@ With the key set, Kopallo tries Groq, then Cerebras (`qwen-3.8-27b`, then `gpt-o
 |---|---|---|
 | `AI_MAX_TOKENS` | `600` | Most tokens a reply may use. Fewer means each request counts less against the per-minute token limit. |
 | `AI_RATE_WAIT_SECONDS` | `12` | When every route is at its limit, how long Kopallo waits for one to free up before saying it'll answer in a few seconds. |
+| `CLAUDE_DAILY_CAP` | `1000` | Most Claude Haiku requests a day. 1,000 is at most about $0.35 a day. After it, the free routes answer. `0` means no cap. |
 | `LOG_SPEECH` | `false` | `true` adds the first 120 characters of what the learner said and what Kopallo said to each `turn_summary` log line. Use it only for a test call with an adult, then set it back, because it keeps a child's words in the logs. |
+
+#### 6h. Claude Haiku 5.5 through Anthropic's API (main, paid)
+
+Claude doesn't hit free-tier limits, so it fixes "Kopallo lost track" from busy free routes. A Claude Pro plan doesn't cover the API: it's billed separately, from credit you buy. Signing up, accepting the terms and buying credit are yours to do.
+
+1. Open **platform.claude.com** and sign up or sign in. This is the Claude Console, separate from claude.ai; use the same email if you like.
+2. **Buy credit:** **Settings** → **Billing** → **Buy credits** → enter `5` → add your card → confirm. Leave auto-reload off, so nothing is charged again by itself.
+3. **Monthly spend limit:** open **Spend limits** (platform.claude.com/spending/spend-limits) → next to **Monthly spend limit**, click **Set limit** (or **Adjust limit**) → enter `5` → save. Claude stops answering for the month at that amount, and the free routes take over.
+4. **Key:** **Settings** → **API keys** → **Create key** → name it `kopallo-voice` → **Add** → copy the key (starts `sk-ant-`). It's shown once; keep it in your notes file, never in the repo or a chat.
+5. Lambda → `kopallo-voice` → **Configuration** → **Environment variables** → **Edit** → **Add environment variable** → Key `ANTHROPIC_API_KEY`, Value the key → **Save**. Optional: `CLAUDE_DAILY_CAP` (default `1000` requests a day).
+
+With the key set, the routes are Claude Haiku 5.5, then Groq, Cerebras and OpenRouter where their keys are set. Each `ai_answer` log line shows `inputTokens`, `outputTokens` and `estUsd`, the reply's cost in dollars. New accounts start on lower rate limits; the Console's **Rate limits** page shows yours.
 
 ---
 
@@ -438,7 +452,9 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | Call says "an application error has occurred" | `/voice` returned 403: wrong `TWILIO_AUTH_TOKEN`, or the webhook URL in Twilio differs from `PUBLIC_BASE_URL/voice` (check for a trailing `/`). |
 | `ws_refused` with `bad_signature`, Twilio error 64102 | `WS_URL` differs from the URL in the TwiML, or has a trailing `/`. |
 | Greeting plays, then silence, or "sorry" every time | Look for `ai_all_failed` and the `ai_route_failed` lines just before it. |
-| `ai_route_failed` with `kind` `auth` (and `ai_auth_failed`) | The key is wrong or was deleted: create a new one (6a, 6b). That route rests 10 minutes. |
+| `ai_route_failed` with `kind` `auth` (and `ai_auth_failed`) | The key is wrong or was deleted: create a new one (6a, 6b, 6h). That route rests 10 minutes. |
+| `ai_route_failed` on `anthropic:claude-haiku-5-5` with `kind` `bad-request` (status 400) or `auth` (status 402) on every turn | The Claude credit or the monthly spend limit has run out (6h). The free routes are answering. |
+| `ai_route_failed` with `kind` `refused` | Claude declined that request before saying anything, and the next route answered. A few are normal; many in a row are worth reading with `LOG_SPEECH=true` on a test call. |
 | `ai_route_failed` with `kind` `rate` | A free limit was reached; Kopallo moved to the next route. Many in a row means you need another route or a paid plan. |
 | `ai_rate_wait` | Every route was at its limit, so Kopallo said "Give me a second" and waited the `ms` shown for one to free up. Adding Cerebras (6f) mostly stops this. |
 | `ai_all_failed` | No route could answer. `tried` lists them and `resting` says which were at a limit. The caller heard "I'm a bit slow, give me a few seconds"; look for `busy_retry` just after, which shows whether the answer came. |
@@ -447,7 +463,7 @@ Logs: Lambda → `kopallo-voice` → **Monitor** → **View CloudWatch logs**. E
 | `language_follow_failed` | Kopallo couldn't read or switch the call's language; it answered in the old one. Check the `relay_error` or `language_switch_failed` line near it. |
 | `ai_route_failed` with `kind` `no-model` on OpenRouter | No free model met the privacy and tool requirements just then. Groq answers instead. |
 | `ai_route_failed` with `kind` `bad-request` | The model refused the request's shape (often a tool schema). Try another model in `AI_ROUTES`. |
-| `ai_route_capped` | That route's daily cap was reached (`GROQ_DAILY_CAP`, `OPENROUTER_DAILY_CAP`). |
+| `ai_route_capped` | That route's daily cap was reached (`CLAUDE_DAILY_CAP`, `GROQ_DAILY_CAP`, `OPENROUTER_DAILY_CAP`). |
 | `turn_model_error` with `AiStreamBroken` | The reply broke after Kopallo had started speaking; the caller heard a short sorry and can say it again. |
 | `unhandled_error` saying a route `needs GROQ_API_KEY` (or `CEREBRAS_API_KEY`) | `AI_ROUTES` names a provider whose key isn't set (6d, 6f). |
 | `unhandled_error` with `Missing required environment variable` | Add that variable in step 7. |
@@ -481,8 +497,8 @@ Search the log group for these words (CloudWatch → **Log groups** → `/aws/la
 
 | Word | One line per | What it tells you |
 |---|---|---|
-| `turn_summary` | turn | `outcome`, `route` (which model answered), `toolsOffered`, `toolsCalled`, `historyStored`, `historySent`, `language`; with `LOG_SPEECH=true`, also `heard` and `said` |
-| `ai_answer` | AI reply | `route`, `ms`, `promptChars`, `estPromptTokens`, `maxTokens`, and `after` (routes that failed first) |
+| `turn_summary` | turn | `outcome`, `route` (which model answered), `toolsOffered`, `toolsCalled`, `historyStored`, `historySent`, `language`, and on Claude `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens` for the whole turn; with `LOG_SPEECH=true`, also `heard` and `said` |
+| `ai_answer` | AI reply | `route`, `ms`, `promptChars`, `estPromptTokens`, `maxTokens`, `after` (routes that failed first); on Claude also the real `inputTokens`, `outputTokens`, cache tokens and `estUsd` (that reply's cost in dollars) |
 | `ai_route_failed` | failed try | `route`, `kind` (`rate`, `auth`, `timeout`...), `status`, `retryAfterSec`, `limit` |
 | `ai_all_failed` | turn no AI could answer | `tried`, `resting` |
 | `busy_retry` | retry after "give me a few seconds" | `round` and `outcome` (`answered`, `still-busy`, `spoke`) |
@@ -504,6 +520,6 @@ Search the log group for these words (CloudWatch → **Log groups** → `/aws/la
 - Callbacks are calls Kopallo pays for: about $0.05 a minute from the South African number to a South African cellphone, about $0.014 a minute from the US number to a US phone, plus ConversationRelay's $0.07. Answering-machine detection adds $0.0075 per callback.
 - Texts: a recap to a South African cellphone is about $0.14 per part (a recap is one or two parts). Texts to US phones are under a cent each plus carrier fees, after registration (10d).
 - AWS: Lambda, API Gateway, DynamoDB and EventBridge Scheduler are cents for a hackathon's worth of calls. The quiet check adds a short Lambda run while a call is silent; it stops as soon as the learner speaks, and fits easily in Lambda's free tier for a demo. SES report emails are $0.10 per 1,000.
-- AI: Groq's and OpenRouter's free tiers cost nothing (an OpenRouter key with a credit limit of 0 can't spend). The optional Bedrock route is billed per use.
+- AI: Claude Haiku 5.5 is about half a cent for a 3-minute call and 1.5 cents for a 10-minute call (README, "What Claude Haiku 5.5 costs"), so $5 is roughly 1,000 short calls; the spend limit in 6h caps it. Groq's and OpenRouter's free tiers cost nothing (an OpenRouter key with a credit limit of 0 can't spend). The optional Bedrock route is billed per use.
 
 Set a billing alarm in both consoles before sharing the number.

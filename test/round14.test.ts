@@ -296,7 +296,7 @@ describe("hang up and call back", () => {
     await saveSet(t.store, KEY, set);
     await t.store.putRecord(checkKey(KEY), { dueAt: T0 + 6 * 60_000, minutes: 6, setId: "set-1" }, T0 / 1000 + 3600);
     expect(await callbackPlan(t.store, KEY, T0 + 6 * 60_000)).toBe("check");
-    expect(callbackWelcome("none", "check")).toBe("Hi, it's Kopallo, calling you back as you asked! Time's up! Ready to go through your answers?");
+    expect(callbackWelcome("none", "check")).toBe("Hi, it's Kopallo, your AI maths buddy, calling you back as you asked! Time's up! Ready to go through your answers?");
     const answered = await handleCallbackAnswer(
       t.ctx,
       twilioPost("/callback-answer", { AccountSid: ACCOUNT_SID, CallSid: "CA9", Direction: "outbound-api", From: LINE, To: LEARNER, AnsweredBy: "human" }),

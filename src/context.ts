@@ -11,7 +11,7 @@ import type { CallStore } from "./store/types";
 import { makeLanguageFollower } from "./features/languageFollow";
 import { AiChain } from "./ai/chain";
 import { cerebrasProvider, groqProvider, openRouterProvider } from "./ai/openaiCompat";
-import { bedrockBackend } from "./tutor/claude";
+import { anthropicBackend, bedrockBackend } from "./tutor/claude";
 import type { TurnDeps } from "./tutor/turn";
 import type { ImageType, PhotoReading } from "./tutor/vision";
 import { fetchTwilioMedia, readPhoto } from "./tutor/vision";
@@ -84,7 +84,8 @@ export function appContext(): AppContext {
     },
     // Bedrock is only reached when a route names it, so its client is made lazily.
     bedrock: [...cfg.aiRoutes, ...cfg.aiVisionRoutes].some((r) => r.provider === "bedrock") ? bedrockBackend() : null,
-    dailyCaps: { groq: cfg.groqDailyCap, cerebras: cfg.cerebrasDailyCap, openrouter: cfg.openrouterDailyCap, bedrock: cfg.bedrockDailyCap },
+    anthropic: cfg.anthropicApiKey ? anthropicBackend(cfg.anthropicApiKey, cfg.aiFirstTokenMs) : null,
+    dailyCaps: { anthropic: cfg.claudeDailyCap, groq: cfg.groqDailyCap, cerebras: cfg.cerebrasDailyCap, openrouter: cfg.openrouterDailyCap, bedrock: cfg.bedrockDailyCap },
     firstByteMs: cfg.aiFirstTokenMs,
     historyMessages: cfg.aiHistoryMessages,
     rateWaitMs: cfg.aiRateWaitSeconds * 1000,

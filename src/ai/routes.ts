@@ -6,13 +6,21 @@
  * several Groq models multiplies what the free tier gives.
  */
 
-export type Provider = "groq" | "cerebras" | "openrouter" | "bedrock";
-export const PROVIDERS: readonly Provider[] = ["groq", "cerebras", "openrouter", "bedrock"];
+export type Provider = "anthropic" | "groq" | "cerebras" | "openrouter" | "bedrock";
+export const PROVIDERS: readonly Provider[] = ["anthropic", "groq", "cerebras", "openrouter", "bedrock"];
 
 export interface AiRoute {
   provider: Provider;
   model: string;
 }
+
+/**
+ * Claude through Anthropic's own API (paid, prepaid credit on the Claude
+ * Console). Haiku 5.5 is the smallest current Claude: $0.10 per million
+ * tokens in and $0.50 out for prompts under 100,000 tokens (checked 17
+ * December 2026). It takes tools and reads photos.
+ */
+export const DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5";
 
 /** Groq's free models that take tools (checked 13 December 2026); qwen also reads images. */
 export const DEFAULT_GROQ_MODELS = ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"];
@@ -46,7 +54,10 @@ export function parseRoutes(raw: string, name: string, claudeModel: string): AiR
     if (!(PROVIDERS as readonly string[]).includes(provider)) {
       throw new Error(`${name}: unknown provider "${provider}". Use ${PROVIDERS.join(", ")}`);
     }
-    const route: AiRoute = { provider: provider as Provider, model: model || (provider === "bedrock" ? claudeModel : "") };
+    const route: AiRoute = {
+      provider: provider as Provider,
+      model: model || (provider === "bedrock" ? claudeModel : provider === "anthropic" ? DEFAULT_ANTHROPIC_MODEL : ""),
+    };
     if (!MODEL_PATTERN.test(route.model)) throw new Error(`${name}: give a model after "${provider}:"`);
     if (!out.some((r) => routeName(r) === routeName(route))) out.push(route);
   }
@@ -55,23 +66,29 @@ export function parseRoutes(raw: string, name: string, claudeModel: string): AiR
 }
 
 export interface RouteKeys {
+  anthropic?: boolean;
   groq: boolean;
   cerebras?: boolean;
   openrouter: boolean;
 }
 
-/** Routes used when AI_ROUTES isn't set: every route that has a key, Groq, then Cerebras, then OpenRouter; else Bedrock. */
+/**
+ * Routes used when AI_ROUTES isn't set: every route that has a key, Claude
+ * (Anthropic API) first, then Groq, Cerebras and OpenRouter as backups; else Bedrock.
+ */
 export function defaultRoutes(keys: RouteKeys, claudeModel: string): AiRoute[] {
   const out: AiRoute[] = [];
+  if (keys.anthropic) out.push({ provider: "anthropic", model: DEFAULT_ANTHROPIC_MODEL });
   if (keys.groq) for (const model of DEFAULT_GROQ_MODELS) out.push({ provider: "groq", model });
   if (keys.cerebras) for (const model of DEFAULT_CEREBRAS_MODELS) out.push({ provider: "cerebras", model });
   if (keys.openrouter) out.push({ provider: "openrouter", model: DEFAULT_OPENROUTER_MODEL });
   return out.length > 0 ? out : [{ provider: "bedrock", model: claudeModel }];
 }
 
-/** Routes for reading photos when AI_VISION_ROUTES isn't set. */
+/** Routes for reading photos and booking texts when AI_VISION_ROUTES isn't set. */
 export function defaultVisionRoutes(keys: RouteKeys, claudeModel: string): AiRoute[] {
   const out: AiRoute[] = [];
+  if (keys.anthropic) out.push({ provider: "anthropic", model: DEFAULT_ANTHROPIC_MODEL });
   if (keys.groq) out.push({ provider: "groq", model: DEFAULT_GROQ_VISION_MODEL });
   if (keys.openrouter) out.push({ provider: "openrouter", model: DEFAULT_OPENROUTER_MODEL });
   return out.length > 0 ? out : [{ provider: "bedrock", model: claudeModel }];

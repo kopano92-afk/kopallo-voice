@@ -25,6 +25,8 @@ export interface Config {
   aiRoutes: AiRoute[];
   /** Which AI reads photos and booking texts, in order. */
   aiVisionRoutes: AiRoute[];
+  /** Anthropic API key from the Claude Console (starts sk-ant-). Makes Claude Haiku 5.5 the first route. */
+  anthropicApiKey: string | null;
   /** Groq API key (free tier). Null leaves Groq out. */
   groqApiKey: string | null;
   /** Cerebras API key (free trial or pay as you go). Null leaves Cerebras out. */
@@ -34,6 +36,8 @@ export interface Config {
   /** Lets OpenRouter send requests to model hosts that may keep or train on them. Off by default. */
   openrouterAllowTraining: boolean;
   /** Requests a day per route, so free limits fail over cleanly. 0 means no cap. */
+  /** Requests a day to Claude through the API (paid), so prepaid credit can't drain unexpectedly. 0 = no cap. */
+  claudeDailyCap: number;
   groqDailyCap: number;
   cerebrasDailyCap: number;
   openrouterDailyCap: number;
@@ -314,15 +318,17 @@ export function loadConfig(): Config {
   if ((reportNotifyEmail === null) !== (reportFromEmail === null)) throw new Error("Set both REPORT_NOTIFY_EMAIL and REPORT_FROM_EMAIL, or neither");
 
   const model = optional("CLAUDE_MODEL") ?? "us.anthropic.claude-haiku-5-5";
+  const anthropicApiKey = apiKey("ANTHROPIC_API_KEY");
   const groqApiKey = apiKey("GROQ_API_KEY");
   const cerebrasApiKey = apiKey("CEREBRAS_API_KEY");
   const openrouterApiKey = apiKey("OPENROUTER_API_KEY");
-  const keys = { groq: groqApiKey !== null, cerebras: cerebrasApiKey !== null, openrouter: openrouterApiKey !== null };
+  const keys = { anthropic: anthropicApiKey !== null, groq: groqApiKey !== null, cerebras: cerebrasApiKey !== null, openrouter: openrouterApiKey !== null };
   const routesRaw = optional("AI_ROUTES");
   const visionRaw = optional("AI_VISION_ROUTES");
   const aiRoutes = routesRaw ? parseRoutes(routesRaw, "AI_ROUTES", model) : defaultRoutes(keys, model);
   const aiVisionRoutes = visionRaw ? parseRoutes(visionRaw, "AI_VISION_ROUTES", model) : defaultVisionRoutes(keys, model);
   for (const r of [...aiRoutes, ...aiVisionRoutes]) {
+    if (r.provider === "anthropic" && !keys.anthropic) throw new Error(`${routeName(r)} needs ANTHROPIC_API_KEY`);
     if (r.provider === "groq" && !keys.groq) throw new Error(`${routeName(r)} needs GROQ_API_KEY`);
     if (r.provider === "cerebras" && !keys.cerebras) throw new Error(`${routeName(r)} needs CEREBRAS_API_KEY`);
     if (r.provider === "openrouter" && !keys.openrouter) throw new Error(`${routeName(r)} needs OPENROUTER_API_KEY`);
@@ -338,10 +344,13 @@ export function loadConfig(): Config {
     model,
     aiRoutes,
     aiVisionRoutes,
+    anthropicApiKey,
     groqApiKey,
     cerebrasApiKey,
     openrouterApiKey,
     openrouterAllowTraining: (optional("OPENROUTER_ALLOW_TRAINING") ?? "false") === "true",
+    // Claude through the API is paid: 1,000 requests a day is about $0.50 at most (see the README).
+    claudeDailyCap: int("CLAUDE_DAILY_CAP", 1000, 0, 1_000_000),
     groqDailyCap: int("GROQ_DAILY_CAP", 900, 0, 1_000_000),
     cerebrasDailyCap: int("CEREBRAS_DAILY_CAP", 0, 0, 1_000_000),
     openrouterDailyCap: int("OPENROUTER_DAILY_CAP", 45, 0, 1_000_000),

@@ -261,6 +261,6 @@ describe("texts to the number", () => {
   it("answers a plain text from a South African phone the same as before", async () => {
     const t = makeContext({ cfg: liveConfig(), now: () => T0 });
     const res = await handleSms(t.ctx, twilioPost("/sms", { AccountSid: ACCOUNT_SID, From: LEARNER, To: US_LINE, Body: "hello", NumMedia: "0" }));
-    expect(res.body).toContain("your maths homework buddy");
+    expect(res.body).toContain("your AI maths homework buddy");
   });
 });

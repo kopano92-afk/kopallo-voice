@@ -227,11 +227,11 @@ describe("language settings", () => {
 describe("greetings", () => {
   it("is short and warm, and ends by asking what they're working on", () => {
     const g = welcomeFor("none");
-    expect(g).toBe("Hi, it's Kopallo, your maths homework buddy! What are you working on today?");
+    expect(g).toBe("Hi, it's Kopallo, your AI maths homework buddy! What are you working on today?");
     expect(welcomeFor("text", " You can talk to me in English or isiZulu.")).toBe(
-      "Hi, it's Kopallo, your maths homework buddy! You can text me a photo of your working while we talk. You can talk to me in English or isiZulu. What are you working on today?",
+      "Hi, it's Kopallo, your AI maths homework buddy! You can text me a photo of your working while we talk. You can talk to me in English or isiZulu. What are you working on today?",
     );
-    expect(callbackWelcome("none", true)).toBe("Hi, it's Kopallo, calling you back as you asked! Ready to pick up where we left off?");
+    expect(callbackWelcome("none", true)).toBe("Hi, it's Kopallo, your AI maths buddy, calling you back as you asked! Ready to pick up where we left off?");
     expect(callbackWelcome("none", false)).toContain("What are you working on today?");
   });
 

@@ -15,6 +15,7 @@ import { FEATURE_TOOLS, FEATURE_TOOL_NAMES, type ToolRunner } from "../features/
 import type { LanguageFollower } from "../features/languageFollow";
 import { cleanReply, stripSelfTalk } from "./selfTalk";
 import { lastAssistantText, pickTools } from "./toolPick";
+import { tokenUse } from "../ai/usage";
 
 /**
  * Streams one Claude reply. `onText` gets each piece of visible text as it
@@ -351,6 +352,8 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
   const offered = pickTools(`${said} ${state.carry}`, lastAssistantText(state.history), extraToolsFor(userText));
   const toolsCalled: string[] = [];
   let route: string | null = null;
+  // Tokens across this turn's rounds, as Claude counts them (0 when a free provider answered).
+  const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const controller = new AbortController();
   const chunker = new SpeechChunker();
   let superseded = false;
@@ -427,6 +430,11 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
       );
 
       route = typeof message.model === "string" ? message.model : route;
+      const use = tokenUse(message);
+      tokens.input += use.input;
+      tokens.output += use.output;
+      tokens.cacheRead += use.cacheRead;
+      tokens.cacheWrite += use.cacheWrite;
       for (const b of message.content) if (b.type === "tool_use") toolsCalled.push(b.name);
       if (message.stop_reason === "refusal") {
         outcome = "refused";
@@ -503,6 +511,10 @@ export async function runTurn(deps: TurnDeps, connectionId: string, turnId: stri
     historySent: messages.length,
     language,
     heardWords: said.trim() ? said.trim().split(/\s+/).length : 0,
+    inputTokens: tokens.input,
+    outputTokens: tokens.output,
+    cacheReadTokens: tokens.cacheRead,
+    cacheWriteTokens: tokens.cacheWrite,
     ...(settings.logSpeech ? { heard: said.slice(0, 120), said: spoken.slice(0, 120) } : {}),
   });
 

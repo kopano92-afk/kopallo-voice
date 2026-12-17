@@ -21,6 +21,7 @@ The number for the demo is **+1 272 398 0306**. Calls go through Twilio Conversa
 | **Quiet check** | If the line goes quiet for 20 seconds, it checks in once ("Take your time, I'm here"). | (silence) |
 | **Goodbye** | When the learner says bye (English, isiZulu or Afrikaans), Kopallo says a short goodbye in the call's language and hangs up, straight away and without waiting for the AI. If nobody answers its check-in, it says goodbye and hangs up. "Bye, but how do I do number 3?" isn't a goodbye. | "Okay bye, I have to go." / "Sharp, sobonana." |
 | **Never "say that again"** | If the AI is busy, Kopallo says "I'm a bit slow right now, give me a few seconds", keeps what the learner said and answers it a few seconds later, so they don't have to repeat themselves. | (happens by itself) |
+| **Says it's an AI** | Every greeting says "your AI maths homework buddy", and if asked, Kopallo says it's an AI tutor, never a person. | "Are you a real person?" |
 | **Safety first** | If someone is in danger, Kopallo gives the emergency number or the child helpline before anything else. | "Someone is hurting me." |
 
 ## With the learner's yes (phone calls)

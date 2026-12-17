@@ -14,7 +14,7 @@ const OPT_OUT = new Set(["stop", "stopall", "unsubscribe", "cancel", "end", "qui
 const TWILIO_WORDS = new Set([...OPT_OUT, "start", "unstop", "yes", "help", "info"]);
 
 export const TEXT_HELP =
-  'Hi, it\'s Kopallo, your maths homework buddy. Text when you want me to phone you, like "call me now", "call me in 10 minutes" or "call me tomorrow at 4pm".';
+  'Hi, it\'s Kopallo, your AI maths homework buddy. Text when you want me to phone you, like "call me now", "call me in 10 minutes" or "call me tomorrow at 4pm".';
 const CANCEL_HINT = 'To cancel, text "cancel my call".';
 
 function failureText(ctx: AppContext, reason: BookFailure): string {

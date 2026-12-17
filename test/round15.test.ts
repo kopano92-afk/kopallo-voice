@@ -99,7 +99,7 @@ function chainDeps(fetchFn: FetchFn): ChainDeps & { logs: { event: string; detai
     fetchFn,
     compat: { groq: groqProvider("gsk_" + "a".repeat(40)), cerebras: cerebrasProvider("csk-" + "c".repeat(40)) },
     bedrock: null,
-    dailyCaps: { groq: 0, cerebras: 0, openrouter: 0, bedrock: 0 },
+    dailyCaps: { anthropic: 0, groq: 0, cerebras: 0, openrouter: 0, bedrock: 0 },
     firstByteMs: 2000,
     historyMessages: 12,
     rateWaitMs: 0,

@@ -53,7 +53,7 @@ function clockedChain(fetchFn: FetchFn, over: Partial<ChainDeps> = {}) {
     fetchFn,
     compat: { groq: groqProvider("gsk_" + "a".repeat(40)) },
     bedrock: null,
-    dailyCaps: { groq: 0, cerebras: 0, openrouter: 0, bedrock: 0 },
+    dailyCaps: { anthropic: 0, groq: 0, cerebras: 0, openrouter: 0, bedrock: 0 },
     firstByteMs: 2000,
     historyMessages: 12,
     rateWaitMs: 8000,

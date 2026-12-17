@@ -13,6 +13,9 @@ import {
   type FetchFn,
 } from "./openaiCompat";
 import { routeName, type AiRoute, type Provider } from "./routes";
+import { haikuCostUsd, tokenUse } from "./usage";
+
+export { haikuCostUsd, tokenUse, type TokenUse } from "./usage";
 
 /** A request that must come back as one JSON object: reading a photo or a booking text. */
 export interface JsonJob {
@@ -26,11 +29,13 @@ export interface JsonJob {
   timeoutMs: number;
 }
 
-/** Claude on Amazon Bedrock, the optional last route. */
-export interface BedrockBackend {
+/** Claude, through Anthropic's own API (the main paid route) or Amazon Bedrock (optional). */
+export interface ClaudeBackend {
   stream(params: MessageCreateParamsNonStreaming, onText: (d: string) => void, signal: AbortSignal): Promise<Message>;
   json(model: string, job: JsonJob, signal: AbortSignal): Promise<unknown>;
 }
+export type BedrockBackend = ClaudeBackend;
+
 
 export interface ChainDeps {
   store: CallStore;
@@ -39,7 +44,9 @@ export interface ChainDeps {
   fetchFn: FetchFn;
   /** Groq, Cerebras and OpenRouter, when their keys are set. */
   compat: Partial<Record<"groq" | "cerebras" | "openrouter", CompatProvider>>;
-  bedrock: BedrockBackend | null;
+  bedrock: ClaudeBackend | null;
+  /** Claude through Anthropic's API, when ANTHROPIC_API_KEY is set. */
+  anthropic?: ClaudeBackend | null;
   /** Requests a day per route, per provider. 0 means no cap. */
   dailyCaps: Record<Provider, number>;
   /** Drop a route that sends nothing within this long. */
@@ -78,11 +85,33 @@ function asRouteError(err: unknown): RouteError {
   const status = err && typeof err === "object" ? (err as { status?: unknown }).status : undefined;
   if (typeof status === "number") {
     const kind =
-      status === 429 ? "rate" : status === 401 || status === 403 ? "auth" : status === 404 ? "no-model" : status >= 500 ? "server" : status === 408 ? "timeout" : "bad-request";
-    return new RouteError(kind, status, null);
+      status === 429
+        ? "rate"
+        : status === 401 || status === 402 || status === 403
+          ? "auth"
+          : status === 404
+            ? "no-model"
+            : status === 413
+              ? "too-large"
+              : status >= 500
+                ? "server"
+                : status === 408
+                  ? "timeout"
+                  : "bad-request";
+    return new RouteError(kind, status, kind === "rate" ? retryAfterOf(err) : null);
   }
   const name = err instanceof Error ? err.name : "";
   return new RouteError(/timeout/i.test(name) ? "timeout" : "broken", null, null);
+}
+
+/** The retry-after header of an Anthropic SDK error, in seconds, when it has one. */
+function retryAfterOf(err: unknown): number | null {
+  const headers = (err as { headers?: unknown }).headers;
+  let raw: string | null | undefined;
+  if (headers && typeof (headers as Headers).get === "function") raw = (headers as Headers).get("retry-after");
+  else if (headers && typeof headers === "object") raw = (headers as Record<string, string | undefined>)["retry-after"];
+  const secs = raw ? Number(raw) : NaN;
+  return Number.isFinite(secs) && secs >= 0 ? secs : null;
 }
 
 /** Thrown when words had already been spoken, so no other route may start over. */
@@ -151,7 +180,9 @@ export class AiChain {
   }
 
   private hasBackend(route: AiRoute): boolean {
-    return route.provider === "bedrock" ? this.deps.bedrock !== null : Boolean(this.deps.compat[route.provider]);
+    if (route.provider === "bedrock") return this.deps.bedrock !== null;
+    if (route.provider === "anthropic") return Boolean(this.deps.anthropic);
+    return Boolean(this.deps.compat[route.provider]);
   }
 
   /** The soonest time (ms) a resting route with a backend is free again, or null. */
@@ -208,6 +239,8 @@ export class AiChain {
           const askedAt = this.deps.now();
           try {
             const { message, promptChars, maxTokens } = await this.streamOne(route, params, say, signal);
+            const use = tokenUse(message);
+            const cost = route.provider === "anthropic" ? haikuCostUsd(route.model, use) : null;
             this.deps.log("ai_answer", {
               route: name,
               ms: this.deps.now() - askedAt,
@@ -218,6 +251,11 @@ export class AiChain {
               promptChars,
               estPromptTokens: Math.round(promptChars / 4),
               maxTokens,
+              // Claude reports what it really counted; the free providers report nothing here.
+              ...(use.input + use.output > 0
+                ? { inputTokens: use.input, outputTokens: use.output, cacheReadTokens: use.cacheRead, cacheWriteTokens: use.cacheWrite }
+                : {}),
+              ...(cost !== null ? { estUsd: Number(cost.toFixed(6)) } : {}),
             });
             return { ...message, model: name } as Message;
           } catch (err) {
@@ -251,10 +289,13 @@ export class AiChain {
     onText: (d: string) => void,
     signal: AbortSignal,
   ): Promise<{ message: Message; promptChars: number; maxTokens: number }> {
-    if (route.provider === "bedrock") {
+    if (route.provider === "bedrock" || route.provider === "anthropic") {
+      const backend = route.provider === "bedrock" ? this.deps.bedrock! : this.deps.anthropic!;
       const promptChars = JSON.stringify({ system: params.system, tools: params.tools, messages: params.messages }).length;
-      const message = await this.deps.bedrock!.stream({ ...params, model: route.model }, onText, signal);
-      return { message, promptChars, maxTokens: params.max_tokens };
+      // Claude through the API gets the same reply cap as the free routes: short spoken answers cost less.
+      const maxTokens = route.provider === "anthropic" ? Math.min(params.max_tokens, this.deps.compatMaxTokens) : params.max_tokens;
+      const message = await backend.stream({ ...params, model: route.model, max_tokens: maxTokens }, onText, signal);
+      return { message, promptChars, maxTokens };
     }
     const provider = this.deps.compat[route.provider as "groq" | "cerebras" | "openrouter"]!;
     const maxTokens = Math.min(params.max_tokens, this.deps.compatMaxTokens);
@@ -276,8 +317,8 @@ export class AiChain {
       if (!this.hasBackend(route) || !(await this.available(route))) continue;
       try {
         const out =
-          route.provider === "bedrock"
-            ? await this.deps.bedrock!.json(route.model, job, signal)
+          route.provider === "bedrock" || route.provider === "anthropic"
+            ? await (route.provider === "bedrock" ? this.deps.bedrock! : this.deps.anthropic!).json(route.model, job, signal)
             : await completeJson(this.deps.compat[route.provider as "groq" | "cerebras" | "openrouter"]!, route.model, jsonContent(job), job.maxTokens, signal, {
                 totalMs: job.timeoutMs,
                 fetchFn: this.deps.fetchFn,

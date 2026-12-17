@@ -83,7 +83,7 @@ function chainDeps(over: Partial<ChainDeps> = {}): ChainDeps & { logs: { event: 
     fetchFn: fakeFetch({}),
     compat: { groq: groqProvider(GROQ_KEY), openrouter: openRouterProvider(OR_KEY, false) },
     bedrock: null,
-    dailyCaps: { groq: 900, cerebras: 0, openrouter: 45, bedrock: 0 },
+    dailyCaps: { anthropic: 0, groq: 900, cerebras: 0, openrouter: 45, bedrock: 0 },
     firstByteMs: 2000,
     historyMessages: 24,
     rateWaitMs: 0,
@@ -387,7 +387,7 @@ describe("The AI chain", () => {
   it("stops using a route once its daily cap is used up", async () => {
     const seen: Seen[] = [];
     const deps = chainDeps({
-      dailyCaps: { groq: 2, cerebras: 0, openrouter: 45, bedrock: 0 },
+      dailyCaps: { anthropic: 0, groq: 2, cerebras: 0, openrouter: 45, bedrock: 0 },
       fetchFn: fakeFetch({ [GROQ_URL]: [(b) => sse(textChunks(b.model, ["g"]))], [OR_URL]: [(b) => sse(textChunks(b.model, ["o"]))] }, seen),
     });
     const routes: AiRoute[] = [ROUTES[0], ROUTES[2]];

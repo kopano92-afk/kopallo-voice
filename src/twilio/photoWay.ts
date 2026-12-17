@@ -18,7 +18,8 @@ export function photoWayFor(cfg: Config, from: string, to: string): PhotoWay {
   return cfg.photoTextNumbers.includes(to.trim()) ? "text" : "none";
 }
 
-const GREETING_START = "Hi, it's Kopallo, your maths homework buddy!";
+// "AI" is said up front: Anthropic requires apps used by minors to tell users they're talking to an AI, not a person.
+const GREETING_START = "Hi, it's Kopallo, your AI maths homework buddy!";
 const GREETING_END = " What are you working on today?";
 
 const GREETING_PHOTO: Record<PhotoWay, string> = {
@@ -35,7 +36,7 @@ export function welcomeFor(way: PhotoWay, languageLine = ""): string {
   return GREETING_START + GREETING_PHOTO[way] + languageLine + GREETING_END;
 }
 
-const CALLBACK_START = "Hi, it's Kopallo, calling you back as you asked!";
+const CALLBACK_START = "Hi, it's Kopallo, your AI maths buddy, calling you back as you asked!";
 
 /**
  * The greeting when Kopallo rings the learner back. `planned` is true when

@@ -85,7 +85,7 @@ export function openRouterProvider(apiKey: string, allowTraining: boolean): Comp
   };
 }
 
-export type RouteErrorKind = "rate" | "too-large" | "auth" | "server" | "timeout" | "bad-request" | "no-model" | "broken";
+export type RouteErrorKind = "rate" | "too-large" | "auth" | "server" | "timeout" | "bad-request" | "no-model" | "broken" | "refused";
 
 /** A route that failed. `spoke` is true once any words reached the caller, after which no other route may take over. */
 export class RouteError extends Error {
