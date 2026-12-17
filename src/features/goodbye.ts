@@ -31,10 +31,6 @@ const GOODBYE_PHRASES = [
   // "That's it!" alone is often about an answer, so these need "for today" or "for now".
   /\bthat'?s (?:all|it) for (?:now|today|tonight)\b/,
   /\b(?:i'?m|i am) done for (?:now|today|tonight)\b/,
-  /\b(?:i )?(?:have|gotta|got) to go\b/,
-  /\bi (?:have|must) go\b/,
-  // "I gotta go", "I need to go now": only at the end, so "I need to go through this" isn't a goodbye.
-  /\b(?:gotta|got to|need to|have to|must) go(?: now| sorry| bye| guys)?$/,
   /\b(?:speak|chat) (?:to you )?(?:later|soon|tomorrow)\b/,
   /\bcheers\b/,
   // Afrikaans
@@ -51,6 +47,42 @@ const GOODBYE_PHRASES = [
   /\btsamaya sentle\b/,
 ];
 
+/**
+ * "I gotta go", "I need to leave now", "let me let you go": leaving, said as a
+ * whole clause. Live test 10: "I gotta go." didn't hang up, because the old
+ * pattern wanted the line to end right after "go", and Twilio's transcript
+ * ends with a full stop. Each clause is read on its own, with the punctuation
+ * taken off, so "Okay. I gotta go now!" counts, while "I have to go back to
+ * step 2" doesn't: the clause goes on past the leaving words.
+ */
+const LEAVING_CLAUSE = new RegExp(
+  "^" +
+    // Words that can come first: "okay", "sorry", "thank you", "yeah so".
+    "(?:(?:okay|ok|alright|all right|right|yeah|yes|so|um|uh|well|sorry|anyway|thanks|thank you|eish|ja|cool)\\s+)*" +
+    "(?:(?:i|i've|ive|i have|i'm|im|i am|we|we've|we're)\\s+)?(?:really\\s+|actually\\s+|just\\s+)?" +
+    "(?:gotta|got to|got ta|have to|have got to|need to|must|should|gonna|going to|better)\\s+" +
+    "(?:go|run|leave|bounce|dip|head out|hang up|jet)" +
+    // Words that can follow: "now", "sorry", "bye", "eat", "to bed".
+    "(?:\\s+(?:now|right now|sorry|bye|guys|okay|ok|then|too|actually|home|eat|sleep|study|bath|to bed|to sleep|to class|to school|to work|soon))*$",
+);
+
+/** Other whole clauses that mean the learner is leaving. */
+const LEAVING_OTHER = [
+  /^(?:(?:okay|ok|alright|so|well) )*let me let you go$/,
+  /^(?:(?:okay|ok|alright|so|well) )*(?:i'?m|i am) (?:leaving|off|heading out|going|signing off|logging off) now$/,
+  /^(?:(?:okay|ok|alright|so|well) )*(?:i'?m|i am) (?:off|out|signing off)$/,
+  /^(?:(?:okay|ok|alright|so|well) )*(?:i )?(?:have|must) go(?: now)?$/,
+];
+
+/** True when one clause of the line says the learner is leaving. */
+function saysLeaving(line: string): boolean {
+  return line
+    .split(/[.,!;:]+/)
+    .map((c) => c.replace(/["()]/g, "").replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .some((c) => LEAVING_CLAUSE.test(c) || LEAVING_OTHER.some((re) => re.test(c)));
+}
+
 /** Words that mean the learner isn't finished, even with a goodbye in the line. */
 const NOT_DONE = /\?|\b(?:but|wait|before|one more|another|question|how|what|why|help|explain|again|can you|could you|don'?t|not yet|hold on)\b/;
 
@@ -62,7 +94,7 @@ export function isGoodbye(text: string): boolean {
   if (!line) return false;
   if (line.split(" ").length > MAX_GOODBYE_WORDS) return false;
   if (NOT_DONE.test(line)) return false;
-  return GOODBYE_PHRASES.some((re) => re.test(line));
+  return GOODBYE_PHRASES.some((re) => re.test(line)) || saysLeaving(line);
 }
 
 /** The note the tutor gets with a goodbye, so the call ends on a short, warm wrap-up. */
