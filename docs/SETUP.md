@@ -565,6 +565,16 @@ Search the log group for these words (CloudWatch → **Log groups** → `/aws/la
 | `turn_timing` | each AI reply | milliseconds from the learner's words reaching Kopallo: `aiAskedMs` (AI asked), `firstWordsMs` (first words sent to Twilio), plus `aiFirstTextMs` (the AI's own wait), `firstPhraseChars` and `totalMs`. Add about 0.7 s of pause (`TURN_MIN_SILENCE_MS`) before and about 0.1 to 0.3 s of voice after for what the learner feels |
 | `turn_timing` with `outcome` `superseded` | the reply stopped early | `stoppedBy`: `caller_cut_in` (the learner talked over Kopallo) or `more_words` (more of their sentence arrived after a pause); `spokenChars` is how much had gone out. The next reply answers both parts |
 | `waited_for_rest` | a line that stopped mid-sentence ("I'm in...", "so the answer is,") | Kopallo waited 0.6 s for the rest; `more: true` means the rest came and both parts were answered together |
+| `goodbye_heard` (`joined`, `words`), `goodbye_said`, `goodbye_wait` (`waitMs`) | goodbye | the goodbye was heard (`joined: true` when a pause split it, like "I gotta" + "go."), Kopallo said its own goodbye, and it is waiting `waitMs` for that to be heard |
+| `goodbye_interrupt_ignored` | a cut-in over Kopallo's goodbye | the learner (or the line's echo) cut in; Kopallo keeps going and waits 2.5 s for any words |
+| `goodbye_followup` / `goodbye_cancelled` (`by: learner_spoke`) | a line during Kopallo's goodbye | "bye" or "thanks, you too" took the hang-up over; a question ("wait, one more") cancelled it |
+| `goodbye_stopped` (`why`) | goodbye | this wait stopped: `newer_line` (the newer line decides), `newer_line_first` or `call_gone` |
+| `goodbye_not_said` (`why`) | goodbye | the goodbye was heard but Kopallo couldn't say its line (`stopped`: a newer line came first) |
+| `goodbye_near_miss` (`words`, `text` only with `LOG_SPEECH=true`) | a short line with "bye", "go", "leave" or "later" | it didn't count as a goodbye, so the AI answered: send this line so the check can learn it |
+| `hangup_sent` (`method: relay_end`, `ok`) | ending the call | the ConversationRelay end message went out; Twilio then asks /connect-action, which answers Hangup |
+| `hangup_confirmed` (`ms`) | ending the call | the call's socket closed, so Twilio ended it |
+| `hangup_sent` (`method: rest`, `status`) / `hangup_failed` | ending the call | the socket was still open 4 s after the end message, so Kopallo ended the call through Twilio's API; `status: completed` means it worked |
+| `ai_said_bye` | AI reply | the learner said a leaving word the goodbye check missed, and the AI said bye, so Kopallo hung up |
 | `prompt_lang` | learner line | the language Twilio's listener reported for that line |
 
 ## Adding the physics checker

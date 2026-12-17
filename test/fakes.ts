@@ -148,6 +148,8 @@ export interface PortLog {
   calls: { to: string; from: string }[];
   texts: { to: string; from: string; body: string }[];
   emails: { to: string; from: string; subject: string; body: string }[];
+  /** Call SIDs ended through the REST fallback after a goodbye. */
+  ended: string[];
 }
 
 export function makeContext(
@@ -161,7 +163,7 @@ export function makeContext(
   let ids = 0;
   const newId = () => `id-${++ids}`;
   const now = opts.now ?? (() => Date.now());
-  const portLog: PortLog = { schedules: new Map(), deleted: [], calls: [], texts: [], emails: [] };
+  const portLog: PortLog = { schedules: new Map(), deleted: [], calls: [], texts: [], emails: [], ended: [] };
   const ports: Ports = {
     async createSchedule(name, at, job) {
       portLog.schedules.set(name, { at, job });
@@ -176,6 +178,10 @@ export function makeContext(
     },
     async sendSms(to, from, body) {
       portLog.texts.push({ to, from, body });
+    },
+    async endCall(callSid) {
+      portLog.ended.push(callSid);
+      return "completed";
     },
     async sendEmail(to, from, subject, body) {
       portLog.emails.push({ to, from, subject, body });

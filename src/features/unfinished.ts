@@ -16,6 +16,8 @@ const OPEN_ENDINGS = new Set([
   "and", "but", "so", "because", "cause", "cos", "or", "then", "if", "when", "with", "for", "to", "of", "in", "on", "at",
   "the", "a", "an", "my", "our", "your", "is", "are", "was", "um", "umm", "uh", "uhm", "er", "erm", "like", "i'm", "im",
   "i", "we're", "it's", "plus", "minus", "times", "over", "equals", "than",
+  // "I gotta" ... "go.": a pause split the line (live test 10).
+  "gotta", "gonna", "wanna", "need", "have", "must",
 ]);
 
 export function looksUnfinished(text: string): boolean {

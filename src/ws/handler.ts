@@ -207,7 +207,7 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
       if (flow.kind !== "none") ctx.turn.log("flow_done", { connectionId, kind: flow.kind, then: flow.kind === "spoken" ? flow.then : null });
       if (flow.kind === "stopped") return { statusCode: 200 };
       if (flow.kind === "spoken") {
-        if (flow.then === "goodbye") await hangUpAfterGoodbye(ctx, connectionId, turnId);
+        if (flow.then === "goodbye") await hangUpAfterGoodbye(ctx, connectionId, turnId, flow.saidAt);
         else if (flow.then === "checkback") await hangUpForCheckBack(ctx, connectionId, turnId);
         else await watchAfterReply(ctx, connectionId, turnId);
         return { statusCode: 200 };
@@ -218,7 +218,7 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
       if (outcome === "answered") {
         // A check-back booked in this turn: Kopallo hangs up after saying when it will call back.
         // The AI said it is ending the call ("I'm ending the call now. Goodbye."): Kopallo does, once it's said.
-        if ((await hangUpForCheckBack(ctx, connectionId, turnId)) === "none" && (await hangUpIfAiEnded(ctx, connectionId, turnId)) === "none") {
+        if ((await hangUpForCheckBack(ctx, connectionId, turnId)) === "none" && (await hangUpIfAiEnded(ctx, connectionId, turnId, text)) === "none") {
           await watchAfterReply(ctx, connectionId, turnId);
         }
       } else if (outcome === "unavailable") {

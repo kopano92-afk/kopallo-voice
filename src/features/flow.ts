@@ -5,7 +5,13 @@ import type { CallbackDeps } from "./callbacks";
 import { textToken } from "../twilio/messages";
 import { buildUserText } from "../tutor/turn";
 import { unseal } from "../crypto/seal";
-import { isGoodbye } from "./goodbye";
+import { goodbyeKey, isGoodbye, isLeavingReply } from "./goodbye";
+
+/** A short line with a leaving word in it, to log when it didn't count as goodbye. */
+function nearGoodbye(text: string): boolean {
+  const line = text.toLowerCase();
+  return line.split(/\s+/).length <= 12 && /\b(?:bye|gotta go|got to go|have to go|need to go|leave|leaving|later|good ?night)\b/.test(line);
+}
 import { bookCheckBack, MAX_CHECK_BACK_MINUTES, MIN_CHECK_BACK_MINUTES } from "./checkBack";
 import { MAX_TIMER_SECONDS, MIN_TIMER_SECONDS, sayLength, setTimer } from "./timer";
 import {
@@ -80,7 +86,7 @@ export type FlowResult =
   /** Nothing for the flows: the AI answers as usual. */
   | { kind: "none" }
   /** A fixed line was spoken. `then` says what the handler does next. */
-  | { kind: "spoken"; then: "goodbye" | "checkback" | "watch" }
+  | { kind: "spoken"; then: "goodbye" | "checkback" | "watch"; saidAt?: number }
   /** The learner moved on before the line was said, or the call ended: do nothing more. */
   | { kind: "stopped" }
   /** The AI answers, with this note (the action was already done). */
@@ -974,10 +980,37 @@ export async function runFlow(ctx: AppContext, connectionId: string, turnId: str
   if (!call) return { kind: "none" };
   const lang = flowLang((await readLanguage({ cfg: ctx.cfg, store: ctx.store, now: () => ctx.turn.now() }, connectionId)).current);
 
-  if (isGoodbye(text)) {
+  // Kopallo is already saying goodbye: "bye!" or "thanks, you too" takes the
+  // hang-up over without a second goodbye; anything else cancels it.
+  const nowSec = Math.floor(ctx.turn.now() / 1000);
+  const bye = await ctx.store.getRecord(goodbyeKey(connectionId), nowSec).catch(() => null);
+  if (bye && bye.turnId !== turnId) {
+    if (isLeavingReply(text)) {
+      const saidAt = typeof bye.at === "number" ? bye.at : ctx.turn.now();
+      ctx.turn.log("goodbye_followup", { connectionId });
+      return { kind: "spoken", then: "goodbye", saidAt };
+    }
+    await ctx.store.takeRecord(goodbyeKey(connectionId), nowSec).catch(() => null);
+    ctx.turn.log("goodbye_cancelled", { connectionId, by: "learner_spoke" });
+  }
+
+  // The whole of what they said since Kopallo last answered, so "I gotta" + "go." counts.
+  const heardAll = (call.pending ?? []).join(" ").trim();
+  const goodbyeLine = isGoodbye(text) ? text : heardAll && heardAll !== text && isGoodbye(heardAll) ? heardAll : null;
+  if (goodbyeLine !== null) {
     await dropOffer(ctx, connectionId);
-    ctx.turn.log("goodbye_heard", { connectionId, by: "flow" });
-    return say(ctx, connectionId, turnId, GOODBYE_LINES[goodbyeLang(text) ?? lang], "goodbye");
+    ctx.turn.log("goodbye_heard", { connectionId, by: "flow", joined: goodbyeLine !== text, words: goodbyeLine.trim().split(/\s+/).length });
+    const r = await say(ctx, connectionId, turnId, GOODBYE_LINES[goodbyeLang(goodbyeLine) ?? lang], "goodbye");
+    if (r.kind === "spoken") {
+      ctx.turn.log("goodbye_said", { connectionId });
+      return { ...r, saidAt: ctx.turn.now() };
+    }
+    ctx.turn.log("goodbye_not_said", { connectionId, why: r.kind });
+    return r;
+  }
+  if (nearGoodbye(text)) {
+    // A short line with a leaving word that didn't count as goodbye. The words only with LOG_SPEECH=true.
+    ctx.turn.log("goodbye_near_miss", { connectionId, words: text.trim().split(/\s+/).length, ...(ctx.cfg.logSpeech ? { text: text.slice(0, 120) } : {}) });
   }
 
   const reach = reachOf(ctx, connectionId, call);

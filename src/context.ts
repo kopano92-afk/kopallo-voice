@@ -134,6 +134,10 @@ export function appContext(): AppContext {
       });
       return call.sid;
     },
+    async endCall(callSid) {
+      const call = await twilioRest().calls(callSid).update({ status: "completed" });
+      return call.status;
+    },
     async sendSms(to, from, body) {
       // Logged here so every text (practice, recaps, reminders) shows whether Twilio took it.
       try {

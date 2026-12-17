@@ -63,7 +63,9 @@ const LEAVING_CLAUSE = new RegExp(
     "(?:gotta|got to|got ta|have to|have got to|need to|must|should|gonna|going to|better)\\s+" +
     "(?:go|run|leave|bounce|dip|head out|hang up|jet)" +
     // Words that can follow: "now", "sorry", "bye", "eat", "to bed".
-    "(?:\\s+(?:now|right now|sorry|bye|guys|okay|ok|then|too|actually|home|eat|sleep|study|bath|to bed|to sleep|to class|to school|to work|soon))*$",
+    "(?:\\s+(?:now|right now|sorry|bye|guys|okay|ok|then|too|actually|home|eat|sleep|study|bath|to bed|to sleep|to class|to school|to work|soon|" +
+    // Who they say it to: "I gotta go bro", "I have to go now Kopallo".
+    "bro|bru|man|dude|mate|buddy|my guy|sir|ma'am|miss|boss|chief|kopallo|thanks|thank you|cheers))*$",
 );
 
 /** Other whole clauses that mean the learner is leaving. */
@@ -120,26 +122,125 @@ function lastReply(history: { role: string; content: unknown }[]): string {
 
 export type GoodbyeOutcome = "ended" | "spoke" | "gone";
 
+/** The record that says a goodbye is being said on this call, and by which turn. */
+export function goodbyeKey(connectionId: string): string {
+  return `bye#${connectionId}`;
+}
+
+/**
+ * A cut-in while the goodbye is being said ("bye!", "thanks", a cough, the
+ * line's own echo) no longer stops the hang-up. Kopallo waits this long after
+ * it for the words to arrive, in case they were "wait, one more question".
+ */
+export const INTERRUPT_GRACE_MS = 2_500;
+/** How long Kopallo waits for Twilio to close the call after the end message, before ending it through Twilio's API. */
+export const END_CONFIRM_MS = 4_000;
+
+/** Short replies to Kopallo's goodbye that mean the learner is still leaving: "okay bye", "thanks, you too". */
+const LEAVING_REPLY = new RegExp(
+  "^(?:(?:okay|ok|alright|all right|cool|thanks|thank you|thank you so much|you too|same to you|bye|bye bye|goodbye|good bye|cheers|sure|yes|yeah|yep|ja|sharp|later|night|good night|ngiyabonga|siyabonga|dankie|ke a leboga|sala kahle|totsiens|kopallo)\\s?)+$",
+);
+
+/** True when a line said while Kopallo is saying goodbye still means goodbye. */
+export function isLeavingReply(text: string): boolean {
+  const line = text
+    .toLowerCase()
+    .replace(/[’`]/g, "'")
+    .replace(/[.,!;:]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!line) return false;
+  return LEAVING_REPLY.test(line) || isGoodbye(text);
+}
+
 /**
  * After the goodbye reply in turn `turnId`, waits until it has been said and
- * hangs up, unless the learner said anything meanwhile.
+ * hangs up, unless the learner said something that isn't a goodbye meanwhile.
+ * `saidAt` is when the goodbye started being said (a follow-up "bye" takes
+ * over a goodbye that is already playing, so it waits only for the rest).
+ *
+ * Live test 10: "I gotta go." didn't hang up. Each step now logs, so a call
+ * shows where it stopped: goodbye_wait, goodbye_interrupt_ignored,
+ * goodbye_stopped, hangup_sent (relay_end, then rest if needed),
+ * hangup_confirmed or hangup_failed.
  */
-export async function hangUpAfterGoodbye(ctx: AppContext, connectionId: string, turnId: string): Promise<GoodbyeOutcome> {
+export async function hangUpAfterGoodbye(ctx: AppContext, connectionId: string, turnId: string, saidAt?: number): Promise<GoodbyeOutcome> {
   const call = await ctx.store.getCall(connectionId);
-  if (!call) return "gone";
-  if (call.activeTurn !== turnId) return "spoke";
-  let left = Math.min(MAX_GOODBYE_WAIT_MS, speakingMs(lastReply(call.history)) + GOODBYE_GRACE_MS);
+  if (!call) {
+    ctx.turn.log("goodbye_stopped", { connectionId, why: "call_gone" });
+    return "gone";
+  }
+  if (call.activeTurn !== turnId) {
+    ctx.turn.log("goodbye_stopped", { connectionId, why: "newer_line_first" });
+    return "spoke";
+  }
+  const start = saidAt ?? ctx.turn.now();
+  const full = Math.min(MAX_GOODBYE_WAIT_MS, speakingMs(lastReply(call.history)) + GOODBYE_GRACE_MS);
+  let left = Math.max(STEP_MS, full - Math.max(0, ctx.turn.now() - start));
+  await ctx.store
+    .putRecord(goodbyeKey(connectionId), { turnId, at: start }, Math.floor(ctx.turn.now() / 1000) + 120)
+    .catch(() => undefined);
+  ctx.turn.log("goodbye_wait", { connectionId, waitMs: left, followUp: saidAt !== undefined });
+  let interruptSeen = false;
   while (left > 0) {
     const step = Math.min(STEP_MS, left);
     await ctx.turn.sleep(step);
     left -= step;
-    if (!(await ctx.store.isActive(connectionId, turnId))) {
-      ctx.turn.log("goodbye_cancelled", { connectionId });
-      return "spoke";
+    const now = await ctx.store.getCall(connectionId);
+    if (!now) {
+      ctx.turn.log("goodbye_stopped", { connectionId, why: "call_gone" });
+      return "gone";
     }
+    if (now.activeTurn === turnId) continue;
+    if (typeof now.activeTurn === "string" && now.activeTurn.startsWith("interrupt-")) {
+      // A cut-in during the goodbye: keep going, but give any words time to arrive.
+      if (!interruptSeen) {
+        interruptSeen = true;
+        left = Math.max(left, INTERRUPT_GRACE_MS);
+        ctx.turn.log("goodbye_interrupt_ignored", { connectionId });
+      }
+      continue;
+    }
+    // A newer line. Its own turn decides: "bye" takes the goodbye over, a question cancels it.
+    ctx.turn.log("goodbye_stopped", { connectionId, why: "newer_line" });
+    return "spoke";
   }
-  if (!(await ctx.turn.send(connectionId, endSession(END_GOODBYE)))) return "gone";
-  ctx.turn.log("call_goodbye_end", { connectionId });
+  const outcome = await endCallNow(ctx, connectionId, END_GOODBYE);
+  if (outcome === "ended") ctx.turn.log("call_goodbye_end", { connectionId });
+  return outcome;
+}
+
+/**
+ * Ends the call: first the ConversationRelay end message (Twilio then asks
+ * /connect-action, which answers <Hangup/>), then, if the call is still open
+ * after END_CONFIRM_MS, through Twilio's REST API (Status=completed).
+ */
+export async function endCallNow(ctx: AppContext, connectionId: string, reason: string): Promise<GoodbyeOutcome> {
+  const ok = await ctx.turn.send(connectionId, endSession(reason));
+  ctx.turn.log("hangup_sent", { connectionId, method: "relay_end", ok, reason });
+  if (!ok) return "gone";
+  let callSid: string | undefined;
+  for (let waited = 0; waited < END_CONFIRM_MS; waited += STEP_MS) {
+    await ctx.turn.sleep(STEP_MS);
+    const call = await ctx.store.getCall(connectionId).catch(() => null);
+    if (!call) {
+      // The socket closed, so Twilio ended the session.
+      ctx.turn.log("hangup_confirmed", { connectionId, method: "relay_end", ms: waited + STEP_MS });
+      return "ended";
+    }
+    callSid = call.callSid || callSid;
+  }
+  if (!callSid || !ctx.ports?.endCall) {
+    ctx.turn.log("hangup_failed", { connectionId, method: "rest", why: callSid ? "no_rest_client" : "no_call_sid" });
+    return "ended";
+  }
+  try {
+    const status = await ctx.ports.endCall(callSid);
+    ctx.turn.log("hangup_sent", { connectionId, method: "rest", status });
+  } catch (err) {
+    const code = (err as { code?: unknown })?.code;
+    ctx.turn.log("hangup_failed", { connectionId, method: "rest", error: err instanceof Error ? err.name : "unknown", code: typeof code === "number" ? code : null });
+  }
   return "ended";
 }
 
@@ -164,12 +265,36 @@ export async function hangUpForCheckBack(ctx: AppContext, connectionId: string, 
  * as after a goodbye. "none" when the reply said no such thing. Live test 6:
  * the AI said this to a voicemail menu and the call ran on for a minute.
  */
-export async function hangUpIfAiEnded(ctx: AppContext, connectionId: string, turnId: string): Promise<GoodbyeOutcome | "none"> {
+export async function hangUpIfAiEnded(ctx: AppContext, connectionId: string, turnId: string, learnerText = ""): Promise<GoodbyeOutcome | "none"> {
   const call = await ctx.store.getCall(connectionId);
   if (!call || call.activeTurn !== turnId) return "none";
-  if (!aiSaysItIsEnding(lastReply(call.history))) return "none";
-  ctx.turn.log("ai_said_end", { connectionId });
-  return hangUpAfterGoodbye(ctx, connectionId, turnId);
+  const reply = lastReply(call.history);
+  if (aiSaysItIsEnding(reply)) {
+    ctx.turn.log("ai_said_end", { connectionId });
+    return hangUpAfterGoodbye(ctx, connectionId, turnId);
+  }
+  // A leaving line the goodbye check missed, which the AI answered with a goodbye.
+  if (learnerText && saidLeavingWord(learnerText) && aiSaidBye(reply)) {
+    ctx.turn.log("ai_said_bye", { connectionId });
+    return hangUpAfterGoodbye(ctx, connectionId, turnId);
+  }
+  return "none";
+}
+
+const LEAVING_WORD = /\b(?:bye|go|going|gotta|leave|leaving|later|night|sleep|off)\b/;
+const AI_BYE = /\b(?:bye|goodbye|good ?night|take care|talk soon|see you|sala kahle|totsiens|hamba kahle)\b/;
+
+function saidLeavingWord(text: string): boolean {
+  const line = text.toLowerCase().replace(/[’`]/g, "'");
+  return LEAVING_WORD.test(line) && !NOT_DONE.test(line);
+}
+
+/** The AI's last sentence is a goodbye, and the reply asks nothing. */
+export function aiSaidBye(reply: string): boolean {
+  const line = reply.toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
+  if (!line || line.includes("?")) return false;
+  const sentences = line.split(/(?<=[.!])\s+/).filter(Boolean);
+  return AI_BYE.test(sentences[sentences.length - 1] ?? "");
 }
 
 /**

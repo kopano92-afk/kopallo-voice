@@ -15,6 +15,8 @@ export interface Ports {
   /** Rings `to` from our number `from`. Returns Twilio's call SID. */
   placeCall(to: string, from: string): Promise<string>;
   sendSms(to: string, from: string, body: string): Promise<void>;
+  /** Ends a call that is still in progress (Status=completed). Returns Twilio's new call status. */
+  endCall(callSid: string): Promise<string>;
   /** Sends a plain-text email through Amazon SES. */
   sendEmail(to: string, from: string, subject: string, body: string): Promise<void>;
 }
