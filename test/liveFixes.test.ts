@@ -333,8 +333,8 @@ describe("what Kopallo remembers", () => {
       photoWay: "none",
       callback: false,
     } as never);
-    expect(note).toContain("no record of any earlier call");
-    expect(note).toContain("Never say you remember a past session");
+    expect(note).toContain("kept no notes of what was said on earlier calls");
+    expect(note).toContain("Never make up a past session");
   });
 
   it("keeps the learner's name and test day when a long call is trimmed", () => {

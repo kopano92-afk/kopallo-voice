@@ -103,7 +103,7 @@ export async function handleWs(ctx: AppContext, event: WsEvent): Promise<WsResul
           photoWay: way,
           callback,
           greeting,
-        });
+        }, ctx.turn.log);
         await store.setupCall(connectionId, {
           callSid: message.callSid,
           callerKey: key,

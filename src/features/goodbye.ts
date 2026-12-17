@@ -76,13 +76,31 @@ const LEAVING_OTHER = [
   /^(?:(?:okay|ok|alright|so|well) )*(?:i )?(?:have|must) go(?: now)?$/,
 ];
 
-/** True when one clause of the line says the learner is leaving. */
-function saysLeaving(line: string): boolean {
+/** The line cut into clauses at its punctuation, each without quotes or extra spaces. */
+function clausesOf(line: string): string[] {
   return line
     .split(/[.,!;:]+/)
     .map((c) => c.replace(/["()]/g, "").replace(/\s+/g, " ").trim())
-    .filter(Boolean)
-    .some((c) => LEAVING_CLAUSE.test(c) || LEAVING_OTHER.some((re) => re.test(c)));
+    .filter(Boolean);
+}
+
+/** True when the clause says the learner is leaving. */
+function leavingClause(c: string): boolean {
+  return LEAVING_CLAUSE.test(c) || LEAVING_OTHER.some((re) => re.test(c));
+}
+
+/** True when one clause of the line says the learner is leaving. */
+function saysLeaving(line: string): boolean {
+  return clausesOf(line).some(leavingClause);
+}
+
+/** True when the clause is a goodbye or says the learner is leaving. */
+function goodbyeClause(c: string): boolean {
+  return leavingClause(c) || GOODBYE_PHRASES.some((re) => re.test(c));
+}
+
+function wordCount(s: string): number {
+  return s ? s.split(" ").length : 0;
 }
 
 /** Words that mean the learner isn't finished, even with a goodbye in the line. */
@@ -90,13 +108,27 @@ const NOT_DONE = /\?|\b(?:but|wait|before|one more|another|question|how|what|why
 
 /** The longest line that still counts as a plain goodbye, in words. */
 export const MAX_GOODBYE_WORDS = 10;
+/**
+ * A longer line still counts when every clause but a few words is a goodbye.
+ * Live call on 6e8554f: "I have to go. I have to go. I gotta go." is 12 words,
+ * so the old 10-word limit sent it to the AI and Kopallo never hung up.
+ */
+export const MAX_REPEATED_GOODBYE_WORDS = 30;
+const MAX_OTHER_WORDS = 4;
 
 export function isGoodbye(text: string): boolean {
   const line = text.toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
   if (!line) return false;
-  if (line.split(" ").length > MAX_GOODBYE_WORDS) return false;
   if (NOT_DONE.test(line)) return false;
-  return GOODBYE_PHRASES.some((re) => re.test(line)) || saysLeaving(line);
+  const words = wordCount(line);
+  if (words <= MAX_GOODBYE_WORDS) return GOODBYE_PHRASES.some((re) => re.test(line)) || saysLeaving(line);
+  if (words > MAX_REPEATED_GOODBYE_WORDS) return false;
+  // Said more than once, or with a few words around it ("Sorry. Okay. I have to go. I gotta go now, bye.").
+  const clauses = clausesOf(line);
+  const goodbyes = clauses.filter(goodbyeClause);
+  if (!goodbyes.length) return false;
+  const otherWords = clauses.filter((c) => !goodbyeClause(c)).reduce((n, c) => n + wordCount(c), 0);
+  return otherWords <= MAX_OTHER_WORDS;
 }
 
 /** The note the tutor gets with a goodbye, so the call ends on a short, warm wrap-up. */
@@ -278,22 +310,31 @@ export async function hangUpIfAiEnded(ctx: AppContext, connectionId: string, tur
     ctx.turn.log("ai_said_bye", { connectionId });
     return hangUpAfterGoodbye(ctx, connectionId, turnId);
   }
+  // The learner said a leaving word and the AI didn't say goodbye (it asked a question, say): no hang-up, logged.
+  if (learnerText && saidLeavingWord(learnerText)) ctx.turn.log("ai_bye_missed", { connectionId, asked: reply.includes("?") });
   return "none";
 }
 
-const LEAVING_WORD = /\b(?:bye|go|going|gotta|leave|leaving|later|night|sleep|off)\b/;
-const AI_BYE = /\b(?:bye|goodbye|good ?night|take care|talk soon|see you|sala kahle|totsiens|hamba kahle)\b/;
+/** Words in the learner's line that mean they may be leaving. Bare "go" or "going" isn't enough ("I'm going to try 3"). */
+const LEAVING_WORD =
+  /\b(?:bye|goodbye|good ?night|gotta go|got to go|got ta go|have to go|need to go|must go|gonna go|going to go|go now|leave|leaving|later|sleep|i'?m off|log off|hang up)\b/;
+/** A very short line Twilio may have misheard from "I gotta go" (live call on 6e8554f: "I go."). */
+const SHORT_GO = /^(?:(?:okay|ok|so|yeah) )?i (?:go|gotta|got to)\.?$/;
+/** A goodbye in the AI's reply. Live call on 6e8554f: "No problem, you can go… call back whenever you're ready. Good luck with…". */
+const AI_BYE =
+  /\b(?:bye|goodbye|good ?night|take care|talk soon|see you|sala kahle|totsiens|hamba kahle|you can go|off you go|go (?:well|safely)|good luck|call (?:me )?(?:back )?(?:whenever|any ?time)|(?:talk|speak|chat) (?:to you )?(?:soon|later|next time)|enjoy your (?:day|evening|night|weekend))\b/;
 
-function saidLeavingWord(text: string): boolean {
-  const line = text.toLowerCase().replace(/[’`]/g, "'");
-  return LEAVING_WORD.test(line) && !NOT_DONE.test(line);
+export function saidLeavingWord(text: string): boolean {
+  const line = text.toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
+  if (NOT_DONE.test(line)) return false;
+  return LEAVING_WORD.test(line) || SHORT_GO.test(line);
 }
 
-/** The AI's last sentence is a goodbye, and the reply asks nothing. */
+/** The AI's reply is a goodbye: it asks nothing, and its last sentence says goodbye ("Good luck with…" counts). */
 export function aiSaidBye(reply: string): boolean {
   const line = reply.toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
   if (!line || line.includes("?")) return false;
-  const sentences = line.split(/(?<=[.!])\s+/).filter(Boolean);
+  const sentences = line.split(/(?<=[.!…])\s+/).filter(Boolean);
   return AI_BYE.test(sentences[sentences.length - 1] ?? "");
 }
 

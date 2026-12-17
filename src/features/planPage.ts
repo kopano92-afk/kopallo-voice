@@ -75,7 +75,18 @@ export async function deletePlan(deps: Pick<PlanDeps, "store" | "now">, callerKe
 /** The plan a token opens, or null for a wrong or expired token. */
 export async function readPlan(deps: Pick<PlanDeps, "store" | "now">, token: string): Promise<Plan | null> {
   if (!PLAN_TOKEN.test(token)) return null;
-  const rec = await deps.store.getRecord(planKey(hashOf(token)), Math.floor(deps.now() / 1000));
+  return parsePlan(await deps.store.getRecord(planKey(hashOf(token)), Math.floor(deps.now() / 1000)));
+}
+
+/** The learner's current plan, found by their caller key, or null. */
+export async function planFor(deps: Pick<PlanDeps, "store" | "now">, callerKey: string): Promise<Plan | null> {
+  const nowSec = Math.floor(deps.now() / 1000);
+  const next = await deps.store.getRecord(nextPlanKey(callerKey), nowSec);
+  if (!next || typeof next.hash !== "string") return null;
+  return parsePlan(await deps.store.getRecord(planKey(next.hash), nowSec));
+}
+
+function parsePlan(rec: Record<string, unknown> | null): Plan | null {
   if (!rec || typeof rec.callerKey !== "string" || typeof rec.zone !== "string" || !Array.isArray(rec.events)) return null;
   const events: PlanEvent[] = [];
   for (const raw of rec.events) {

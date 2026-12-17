@@ -286,7 +286,7 @@ These four features are off until you set them up. Each step that spends money o
 - **Missed-call callback**: a learner rings the South African number, Kopallo refuses the call (so it costs them no airtime) and rings them back 5 minutes later.
 - **Booked callback**: on any call the learner can say "call me back tomorrow at 4", and Kopallo rings them then. Between 07:00 and 20:00 their time, up to 14 days ahead.
 - **Booking by text**: a learner texts the US number "call me in 10 minutes" or "call me tomorrow at 4pm"; Kopallo texts back to confirm and rings them then. Texting "cancel my call" cancels it.
-- **Memory and the study log**: with the learner's yes, Kopallo keeps up to 3 short maths notes and a dated log of what they worked on, for 30 days, reads it back on their next call and starts with a warm-up. "Forget me" deletes it all at once.
+- **Memory and the study log**: with the learner's yes, Kopallo keeps up to 3 short maths notes and a dated log of what they worked on, for 30 days, reads it back on their next call and starts with a warm-up. Without a log, Kopallo can still say what it texted them before (a study plan, practice questions, a study PDF), and when asked "what did we talk about last time?" it says it keeps no notes of calls and offers a study log. "Forget me" deletes it all at once.
 - **Recap text**: with the learner's yes, Kopallo texts the mistake to watch and one practice question when the call ends.
 
 Memory needs only `MEMORY_DAYS` (step 10e). Callbacks need steps 10a to 10e.
@@ -575,6 +575,8 @@ Search the log group for these words (CloudWatch → **Log groups** → `/aws/la
 | `hangup_confirmed` (`ms`) | ending the call | the call's socket closed, so Twilio ended it |
 | `hangup_sent` (`method: rest`, `status`) / `hangup_failed` | ending the call | the socket was still open 4 s after the end message, so Kopallo ended the call through Twilio's API; `status: completed` means it worked |
 | `ai_said_bye` | AI reply | the learner said a leaving word the goodbye check missed, and the AI said bye, so Kopallo hung up |
+| `ai_bye_missed` (`asked`) | AI reply | the learner said a leaving word and the AI didn't say goodbye (`asked: true` means it asked a question), so the call stayed open: send this line |
+| `memory_loaded` (`studyLog`, `mistakes`, `sentBefore`) | call start (phone calls) | how many study-log lines and mistake notes Kopallo found for this learner (`studyLog: null` means none, because they never said yes to a log), and how many things it texted them before (a plan, practice, a study PDF) that it can mention |
 | `prompt_lang` | learner line | the language Twilio's listener reported for that line |
 
 ## Adding the physics checker

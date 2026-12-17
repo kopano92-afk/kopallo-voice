@@ -210,7 +210,7 @@ Twilio's own speech-to-text and text-to-speech time comes on top of this, and th
 | `web/KopalloCallButton.tsx` | **Call Kopallo** button for the website (Twilio Voice JS SDK) |
 | `docs/SUBMISSION.md` | Devpost description, demo video script and architecture diagram |
 | `docs/FEATURES.md` | Every live feature, what to say to use it, and what is off or limited |
-| `test/` | 440 tests, including a whole simulated call and a turn on a fake Groq |
+| `test/` | 459 tests, including a whole simulated call and a turn on a fake Groq |
 
 ## Commands
 
