@@ -2,14 +2,14 @@
 
 Kopallo Voice is all rights reserved for now (Copyright (c) 2026 Kopano Kheswa). The GPL-3.0 licence was taken off on 18 December 2026 and will go back before the Twilio Voice AI Hackathon submission, whose rules need a public repository with an open-source licence. The deadline is 25 January 2027, 5:00 PM Pacific (26 January, 3:00 AM in Johannesburg).
 
-The full GPL-3.0 text is kept in this repository's history, in commit `4945fcf`.
+The full GPL-3.0 text is kept in this repository's history, in commit `8adb1f7`.
 
 ## Steps
 
 From the repository folder on your Mac:
 
 ```bash
-git show 4945fcf:LICENSE > LICENSE
+git show 8adb1f7:LICENSE > LICENSE
 ```
 
 Then:
