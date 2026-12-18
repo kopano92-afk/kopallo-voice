@@ -1,8 +1,24 @@
 # Kopallo Voice
 
+**Author and owner: Kopano Kheswa** ([kopano92-afk](https://github.com/kopano92-afk)), Johannesburg, South Africa. Copyright (c) 2026 Kopano Kheswa. All rights reserved.
+
 Kopallo's maths tutor on a phone call. A learner calls a number (or taps **Call Kopallo** on the website), reads out their working line by line, and Kopallo checks every step with exact maths and talks them through the first mistake with a hint, not the answer. During the call they can also send a photo of their written working, and Kopallo reads it and talks it through.
 
 Built for the Twilio Voice AI Hackathon with **Twilio ConversationRelay**, **AWS Lambda** and free AI models from **Groq** (with **OpenRouter** as a backup, and Claude on Amazon Bedrock as an optional last choice). It reuses the step checker from the main Kopallo app.
+
+## How I built it
+
+I'm Kopano Kheswa, a self-taught developer in Johannesburg, and Kopallo Voice is my project. I built it with AI coding assistants (mostly Claude), and I want to be clear about who did what, because that is the honest way to show the work.
+
+- **I designed the product.** The idea, who it's for (South African learners, many with only airtime and a basic phone), and every feature came from me: checking maths working step by step on a call, switching to isiZulu or Afrikaans mid-call, the thinking timer and the call-back, practice questions by text, study plans, study PDFs, past paper help, and hanging up by itself after a goodbye.
+- **I directed and reviewed the code.** I described each feature and each bug, and the AI assistant wrote most of the code to my brief. I reviewed the changes for each build, asked for fixes where they didn't match what I wanted, and decided what went in. The commit history shows this honestly: many commits are made by the assistant with me directing, and none of the history has been rewritten.
+- **I set up and run the infrastructure myself**, in the AWS and Twilio consoles: the Lambda function, the DynamoDB table, the API Gateway WebSocket, EventBridge Scheduler and its IAM role, the environment variables and keys, the US Twilio number, and the South African number, for which I completed Twilio's South African regulatory registration.
+- **I tested every build with live phone calls** to my own phone, first from the US number and then by ringing the South African number.
+- **I read the CloudWatch logs and turned what I found into fixes.** Some examples:
+  - Kopallo didn't hang up after "I have to go. I have to go. I gotta go." The logs showed the line was too long for the goodbye check, so it went to the AI instead. The check now knows a repeated goodbye.
+  - The call memory showed it hadn't picked up my grade or my test day, even though I'd said "grade 12" and "tomorrow". It now reads every line for them.
+  - Most replies were logged as "superseded", which led to the fix that waits for the rest of a sentence after a pause.
+  - My own test calls hit the limit on calls per caller per day. Calls I place from my own Twilio account now skip it.
 
 ## How a call works
 
@@ -210,7 +226,7 @@ Twilio's own speech-to-text and text-to-speech time comes on top of this, and th
 | `web/KopalloCallButton.tsx` | **Call Kopallo** button for the website (Twilio Voice JS SDK) |
 | `docs/SUBMISSION.md` | Devpost description, demo video script and architecture diagram |
 | `docs/FEATURES.md` | Every live feature, what to say to use it, and what is off or limited |
-| `test/` | 459 tests, including a whole simulated call and a turn on a fake Groq |
+| `test/` | 467 tests, including a whole simulated call and a turn on a fake Groq |
 
 ## Commands
 
@@ -225,4 +241,6 @@ Setup on AWS and Twilio, step by step in the consoles: [docs/SETUP.md](docs/SETU
 
 ## Licence
 
-GPL-3.0. See `LICENSE`.
+All rights reserved, Copyright (c) 2026 Kopano Kheswa. You may read this code, but you may not copy, change, share or use it without my written permission.
+
+This repository will move to an open-source licence (GPL-3.0) for the Twilio Voice AI Hackathon submission; [docs/RESTORE-LICENSE.md](docs/RESTORE-LICENSE.md) has the steps.

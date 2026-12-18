@@ -6,7 +6,7 @@ Checklist from the rules (twilio.devpost.com):
 
 - Track: **Track 1, an agent that does real work**.
 - A phone number judges can dial: [your US Kopallo number, in +1 format]. Optional second line for South Africa: [your South African number].
-- A public repository with an open-source licence: [https://github.com/kopano92-afk/kopallo-voice], licence GPL-3.0 (in `LICENSE`). Make the repository public before you submit.
+- A public repository with an open-source licence: [https://github.com/kopano92-afk/kopallo-voice], licence GPL-3.0 (in `LICENSE`). The licence is off for now (all rights reserved); put it back first with the steps in [RESTORE-LICENSE.md](RESTORE-LICENSE.md). Make the repository public before you submit.
 - A public YouTube demo video under 3 minutes: script below.
 - Optional architecture diagram: `docs/architecture.svg`, and the Mermaid version below. If Devpost wants a picture file, open the SVG in Chrome and take a screenshot.
 - Deadline: 25 January 2027, 5:00 PM Pacific (26 January, 3:00 AM in Johannesburg).
